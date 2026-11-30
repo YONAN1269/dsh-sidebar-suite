@@ -244,6 +244,12 @@ try {
     exitListeners().length === 1, JSON.stringify(exitListeners().length))
   check('G3u: the host knows the hook is no longer owned by a live scope',
     u.host.state.hooks === false, String(u.host.state.hooks))
+  // The listener is still on the process (1.1.7 never removes it), it is just
+  // suspended. probe() must say so — "suspended" is the answer to "why did
+  // disabling stop my cleanup?", not "none" (no hook) or "installed" (still live).
+  check('G3u: probe reports a disabled hook as suspended, not none/installed',
+    u.host.probe().processExitHook === 'suspended',
+    String(u.host.probe().processExitHook))
   try {
     process.emit('exit', 0)
   } catch (error) {
