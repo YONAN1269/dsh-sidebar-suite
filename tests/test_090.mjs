@@ -21,6 +21,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\\/g, '/').replace(/\/$/, '')
@@ -67,6 +68,30 @@ async function boot(tag, hostOptions) {
 function writeConfig(text) {
   fs.mkdirSync(DATA_DIR, { recursive: true })
   fs.writeFileSync(CONFIG, text, 'utf8')
+}
+
+/**
+ * Make an existing file's bytes unreadable WITHOUT destroying them, and put it
+ * back afterwards. Same helper test_087 uses: on Windows a deny ACE is the only
+ * way to keep the file intact while refusing the open; on POSIX the mode bits do
+ * it when the suite runs unprivileged.
+ */
+function setReadDenied(target, deny) {
+  if (process.platform === 'win32') {
+    const user = process.env.USERNAME || ''
+    const args = deny
+      ? [target, '/deny', user + ':(R)']
+      : [target, '/remove:d', user]
+    const result = spawnSync('icacls', args, { encoding: 'utf8' })
+    return result.status === 0
+  }
+  try {
+    fs.chmodSync(target, deny ? 0o000 : 0o644)
+    return true
+  } catch (error) {
+    void error
+    return false
+  }
 }
 
 try {
@@ -136,21 +161,104 @@ try {
     fs.readdirSync(DATA_DIR).filter((name) => /\.tmp$/.test(name)).length === 0,
     JSON.stringify(fs.readdirSync(DATA_DIR)))
 
-  // ---- G4e: source contract — one atomic writer for all three files ----
+  // ---- G4d: an unreadable config is refused, never rebuilt ------------
+  // `existing = false` used to cover two unrelated situations: "there is no
+  // file yet" and "the file is there, this read just failed". The second one
+  // rewrote the whole file from defaults, so a transient lock cost the user
+  // their own keys, comments and key order.
+  const handmade = '# my own note — please keep this line\nMAX_KEPT=33\nDELETE_ON_EXIT=off\n'
+  writeConfig(handmade)
+  const d2 = await boot('unreadable-save')
+  check('G4d setup: the hand-written config is loaded',
+    d2.host.state.config.maxKept === 33 && d2.host.state.config.deleteOnExit === false,
+    JSON.stringify(d2.host.state.config))
+
+  // EISDIR: the path exists and cannot be read, because a directory sits there.
+  fs.rmSync(CONFIG)
+  fs.mkdirSync(CONFIG)
+  const refused = d2.host.saveConfig({ showButton: false })
+  check('G4d config save: an unreadable config is refused, not overwritten',
+    !!refused && refused.ok === false, JSON.stringify(refused))
+  check('G4d: the refusal names the real reason',
+    /config not readable/.test(String(refused && refused.error)),
+    String(refused && refused.error))
+  check('G4d: the path was not replaced by a file',
+    fs.existsSync(CONFIG) && fs.statSync(CONFIG).isDirectory(),
+    JSON.stringify(fs.existsSync(CONFIG) ? fs.statSync(CONFIG).isDirectory() : 'missing'))
+  check('G4d: the refusal does not touch the runtime config',
+    d2.host.state.config.maxKept === 33 && d2.host.state.config.deleteOnExit === false,
+    JSON.stringify({ maxKept: d2.host.state.config.maxKept, d: d2.host.state.config.deleteOnExit }))
+  check('G4d: a refused save leaves no temp file behind',
+    fs.readdirSync(DATA_DIR).filter((name) => /\.tmp$/.test(name)).length === 0,
+    JSON.stringify(fs.readdirSync(DATA_DIR)))
+
+  // The same refusal with the real file still in place and merely unreadable:
+  // this is the "antivirus holds it for a second" case, and every byte the user
+  // wrote must survive it.
+  fs.rmdirSync(CONFIG)
+  writeConfig(handmade)
+  const d3 = await boot('denied-save')
+  const bytesBefore = fs.readFileSync(CONFIG, 'utf8')
+  const denied = setReadDenied(CONFIG, true)
+  check('G4d setup: the deny-read rule was applied', denied === true, 'platform=' + process.platform)
+  const refusedDenied = denied ? d3.host.saveConfig({ deleteOnExit: true }) : { ok: true }
+  setReadDenied(CONFIG, false)
+  check('G4d: a file that cannot be read keeps every byte the user wrote',
+    refusedDenied && refusedDenied.ok === false && fs.readFileSync(CONFIG, 'utf8') === bytesBefore,
+    JSON.stringify({ ok: refusedDenied && refusedDenied.ok, same: fs.readFileSync(CONFIG, 'utf8') === bytesBefore }))
+  check('G4d: the hand-written comment survives a refused save',
+    fs.readFileSync(CONFIG, 'utf8').indexOf('# my own note') === 0,
+    fs.readFileSync(CONFIG, 'utf8').split('\n')[0])
+
+  // ---- G4e: a genuinely missing config still gets written --------------
+  // The first save on a fresh profile must keep working: there is nothing to
+  // preserve, so the default header + every key is the correct result.
+  fs.rmSync(CONFIG)
+  const e2 = await boot('missing-save')
+  const created = e2.host.saveConfig({ maxKept: 9 })
+  check('G4e config save: a genuinely missing config still writes the default file',
+    created.ok === true, JSON.stringify(created))
+  const createdText = fs.readFileSync(CONFIG, 'utf8')
+  const allKeys = ['SHOW_TEMP_BUTTON', 'TEMP_IN_CHAT_MODE', 'TEMP_BUTTON_STYLE',
+    'EXPAND_ALL_SESSIONS', 'TEMP_ROW_MENU', 'DELETE_ON_EXIT', 'SCHEDULE_DELETE',
+    'SCHEDULE_TIME', 'MAX_KEPT', 'KEEP_DELETED', 'KEEP_DELETED_DAYS']
+  check('G4e: the created file carries all 11 keys',
+    allKeys.every((key) => new RegExp('^' + key + '=', 'm').test(createdText)),
+    allKeys.filter((key) => !new RegExp('^' + key + '=', 'm').test(createdText)))
+  check('G4e: the saved value landed in the created file',
+    /^MAX_KEPT=9$/m.test(createdText), createdText.slice(0, 120))
+
+  // ---- G4f: a failed re-read keeps a config this process wrote itself ---
+  // `configLoaded` only records a successful READ. A save also makes the value
+  // authoritative (`found: true`), so a later failed read must not reset the
+  // runtime to factory defaults and start deleting on them.
+  const f = await boot('found-only')
+  f.host.saveConfig({ maxKept: 44 })
+  f.host.state.configLoaded = false // simulate: this process never read, only wrote
+  fs.rmSync(CONFIG)
+  fs.mkdirSync(CONFIG)
+  await f.statusRoute.fetch(new Request('http://localhost/api/dsh-temp-session.status'))
+  check('G4f: a failed re-read keeps a config this process wrote itself',
+    f.host.state.config.maxKept === 44, JSON.stringify(f.host.state.config.maxKept))
+  fs.rmdirSync(CONFIG)
+
+  // ---- G4g: source contract — one atomic writer for all three files ----
   const saveBody = (HOST_SRC.split('function saveConfig(patch)')[1] || '').split('function publicConfig')[0]
   check('G4 config write: saveConfig writes through a temp file, like the store and the trash',
     /writeConfigAtomic\(/.test(saveBody), saveBody.slice(0, 200))
-  check('G4e: saveConfig no longer writes the target directly',
+  check('G4g: saveConfig no longer writes the target directly',
     !/writeFileSync\(ensureConfigFile\(\)/.test(saveBody))
+  check('G4g: only ENOENT may start from the default header',
+    /error\.code !== 'ENOENT'/.test(saveBody) && /config not readable/.test(saveBody))
   const atomicBody = (HOST_SRC.split('function writeConfigAtomic(')[1] || '').split('\nasync function')[0]
     .split('\nfunction ')[0]
-  check('G4e: the helper uses a unique temp name', /configWriteSeq/.test(atomicBody) &&
+  check('G4g: the helper uses a unique temp name', /configWriteSeq/.test(atomicBody) &&
     /writeFileSync\(tmp, body/.test(atomicBody), atomicBody.slice(0, 200))
-  check('G4e: the helper renames the temp file onto the target',
+  check('G4g: the helper renames the temp file onto the target',
     /renameSync\(tmp, target\)/.test(atomicBody))
-  check('G4e: the helper keeps a direct-write fallback',
+  check('G4g: the helper keeps a direct-write fallback',
     /writeFileSync\(target, body/.test(atomicBody))
-  check('G4e: the three switches are parsed three ways',
+  check('G4g: the three switches are parsed three ways',
     /function parseSwitch\(/.test(HOST_SRC) &&
     /SWITCH_ON/.test(HOST_SRC) && /SWITCH_OFF/.test(HOST_SRC))
 } catch (error) {
