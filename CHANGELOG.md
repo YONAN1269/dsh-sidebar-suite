@@ -10,7 +10,7 @@
 
 ---
 
-## 1.1.8 — 心跳节律优化：空闲时的 1.5 秒心跳不再全量干活（未发布）
+## 1.1.8 — 心跳节律优化：空闲时的 1.5 秒心跳不再全量干活（2026-12-01 发布）
 
 **问题**：`lib/client.js` 的 1.5 s 心跳每一跳都跑全量 pass（重解析、量轨、重画、补行）。实测（`tests/test_094.mjs` 的 dom-stub 计数）：旧代码空闲一跳 **45 次逻辑查询**；在 66 个会话的真实页面上折算约 **117 ms 空闲 CPU / 分钟**，占插件空闲开销的 87%。而心跳存在的唯一理由是兜底——真正的变化信号是 observer，它唯一的盲区是宿主把被观察的 root 本身换掉。
 
@@ -21,7 +21,7 @@
 
 **语义边界（写清楚免得被当成「无变化」）**：① `scheduleSync()` 的派发从 `sync()` 改为 `sync(true)`——它约 18 处调用点全是「有事发生」（点击、布局切换、observer 事件），且多数不设 `rowsDirty`，走快速路径等于「点了等于没点」；快速路径只属于心跳 tick。② 旧心跳每跳无条件跑的 `paint()` 顺带清一遍 document 可达的杂散条，现在这个清理频率降为「强制 pass 时」——杂散条只产生于热重载/换 root，两者都有强制 pass 跟随。③ **删除了 `ensureChatGuard()` 的独立 1.5 s interval**（约 0.x 起存在）：它与心跳快速路径的 `syncChatMode()` 完全重复，且挂载窗口更窄（首次成功 paint 才武装 vs apply 即武装）；页面隐藏期间 chat 模式标记可能滞后 ≤1.5 s + 一跳，无可见后果。`tempChatGuard` 变量与 teardown 清理一并移除。④ 心跳的首次 sync 从 `sync()` 改为 `sync(true)`：`rowsDirty` 初始为 false，快速路径会让首帧什么都不画。
 
-**测试**：`tests/test_094.mjs`（新增 13 条，先红后绿）：G1/G1b/G1c 空闲一跳 ≤3 次查询（旧代码 45，实测新代码 2）、G2/G2b/G2c root 替换由 parent observer 捕获且旧 root 不留死条、G3/G3b/G3d 10 s 兜底存在且空闲跳不静默修复、G4/G4b observer 事件仍全量且下一跳恢复便宜、G5 无关兄弟变更不触发全量。harness 的查询计数带重入保护——dom-stub 的 `Doc.querySelector` 内部叠着 `El.querySelector`/`querySelectorAll`，不挡会把 1 次逻辑查询计成 3 次（基线复测时修正）。wall-clock 对照（同 harness，400 跳）：基线 ≈1.43–1.51 ms/跳 → 新 ≈0.54 ms/跳。全量：71 套件 / 2,196 通过 / 1 跳过（test_020 的选装 compat 检查）；`test_073.mjs` PD11（版本闸）在升版前按设计保持红。
+**测试**：`tests/test_094.mjs`（新增 13 条，先红后绿）：G1/G1b/G1c 空闲一跳 ≤3 次查询（旧代码 45，实测新代码 2）、G2/G2b/G2c root 替换由 parent observer 捕获且旧 root 不留死条、G3/G3b/G3d 10 s 兜底存在且空闲跳不静默修复、G4/G4b observer 事件仍全量且下一跳恢复便宜、G5 无关兄弟变更不触发全量。harness 的查询计数带重入保护——dom-stub 的 `Doc.querySelector` 内部叠着 `El.querySelector`/`querySelectorAll`，不挡会把 1 次逻辑查询计成 3 次（基线复测时修正）。wall-clock 对照（同 harness，400 跳）：基线 ≈1.43–1.51 ms/跳 → 新 ≈0.54 ms/跳。全量：71 套件 / 2,197 通过 / 0 失败 / 1 跳过（test_020 的选装 compat 检查）；升版前 `test_073.mjs` PD11（版本闸）按设计保持红——它拦的就是 bundle 里高于已发版的版本记号，随本次升版转绿。
 
 ---
 
