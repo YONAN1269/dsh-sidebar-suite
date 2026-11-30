@@ -14,6 +14,19 @@
 // This suite fills it with the one thing that needs neither: the function's own
 // input/output contract, extracted from the shipped source and run in-process.
 //
+// Division of labour, so nobody deletes one and thinks the other covers it:
+//
+//   test_089  pins the WIRING  — mount-time read, disposer-time read, ownership
+//             (a stale scope must not stand down the live hook), the suspend
+//             flag, and the exit path through process.emit('exit').
+//   test_093  pins the ARITHMETIC — that the parent walk lands on the real top
+//             for every shape Cordis can hand us, and that it stops there
+//             instead of spinning to the guard.
+//
+// Neither is redundant: a correct walk wired to nothing still never runs, and a
+// correct wiring calling a walk that returns 'unknown' is 5613c72 — fully green
+// on the wiring suite, dead on every real host.
+//
 // What is pinned:
 //   1. a real chain (fiber -> parent Context -> .fiber -> ... -> root, whose
 //      parent Context points back at the root) resolves to the ROOT's state
