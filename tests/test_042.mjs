@@ -178,8 +178,26 @@ try {
   check('test harness did not throw', false, (error && error.stack) || String(error))
 } finally {
   process.removeAllListeners('exit')
-  try { fs.rmSync(HOME, { recursive: true, force: true }) }
-  catch (error) { console.error('CLEANUP_FAIL ' + HOME + ' ' + error.code + ' ' + error.message) }
+  // Node 20 on Windows cannot delete a directory tree that contains a
+  // junction (recursive rm dies with ENOTEMPTY; fixed in Node 22), so detach
+  // the one junction this suite creates before removing the tree. rmSync on
+  // the link itself unlinks the junction, never its target.
+  try { fs.rmSync(path.join(SESSIONS, 'ws-z', 'session-symlink-zombie-check'), { force: true }) }
+  catch (error) { void error }
+  // Windows pending-delete semantics: a file whose handle is still being
+  // released vanishes from listings but its directory cannot be rmdir'd yet
+  // (ENOTEMPTY). Let the loop settle, then retry a few times — bounded, and
+  // only the cleanup, never the assertions, depends on it.
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    await sleep(200)
+    try {
+      fs.rmSync(HOME, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      break
+    } catch (error) {
+      if (attempt === 3) console.error('CLEANUP_FAIL ' + HOME + ' ' + error.code + ' ' + error.message)
+    }
+  }
 }
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed')

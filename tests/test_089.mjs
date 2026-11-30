@@ -138,6 +138,15 @@ function exitListeners() {
   }
 }
 
+// Node 20's ESM loader arms handleProcessExit on .mjs entries, and a SYNTHETIC
+// 'exit' emit makes it stamp process.exitCode = 13 ("unfinished top-level
+// await") even though nothing failed; Node 22 has no such listener. Reset the
+// code after each synthetic quit so the suite's real exit stays 0.
+function emitSyntheticExit() {
+  process.emit('exit', 0)
+  process.exitCode = 0
+}
+
 function trashEntries() {
   try {
     return fs.readdirSync(TRASH)
@@ -199,6 +208,10 @@ try {
   // The host unloads the root fiber (running every disposer) and only then
   // exits. Because the whole tree is going away, the top fiber has moved on by
   // the time our disposer runs — that difference is the entire signal.
+  // Node 20's ESM loader arms its own handleProcessExit on .mjs entries
+  // (Node 22 does not), so the suite counts OUR listener as a delta over the
+  // version's baseline instead of assuming a fixed total (CI matrix: 20 + 22).
+  const exitBaseline = exitListeners().length
   resetStore()
   const t = await boot('tree-teardown', { topState: 2 })
   const tId = 'session-tree-teardown'
@@ -208,16 +221,16 @@ try {
     t.host.state.tracked.includes(tId) && fs.existsSync(tDir),
     JSON.stringify(t.host.state.tracked))
   check('G3t setup: exactly one quit listener is armed for this process',
-    exitListeners().length === 1, JSON.stringify(exitListeners().length))
+    exitListeners().length === exitBaseline + 1, JSON.stringify(exitListeners().length - exitBaseline))
   t.ctx.top.state = 5 // the whole tree is unloading, as measured on real Cordis
   for (const dispose of t.ctx.disposers) dispose()
   check('G3t: the fiber teardown really ran (the scheduler is gone)',
     t.host.state.scheduler.timer === null, String(t.host.state.scheduler.timer))
   check('G3t: the listener is still on the process after the teardown',
-    exitListeners().length === 1 && typeof globalThis[EXIT_KEY] === 'function',
+    exitListeners().length === exitBaseline + 1 && typeof globalThis[EXIT_KEY] === 'function',
     JSON.stringify({ total: exitListeners().length, key: typeof globalThis[EXIT_KEY] }))
   try {
-    process.emit('exit', 0)
+    emitSyntheticExit()
   } catch (error) {
     check('G3t: emitting exit threw', false, String(error))
   }
@@ -241,7 +254,7 @@ try {
   await u.host.track(uId)
   for (const dispose of u.ctx.disposers) dispose()
   check('G3u setup: the listener is still armed after a targeted teardown',
-    exitListeners().length === 1, JSON.stringify(exitListeners().length))
+    exitListeners().length === exitBaseline + 1, JSON.stringify(exitListeners().length - exitBaseline))
   check('G3u: the host knows the hook is no longer owned by a live scope',
     u.host.state.hooks === false, String(u.host.state.hooks))
   // Two separate facts: the listener is STILL on the process (boolean stays
@@ -254,7 +267,7 @@ try {
   check('G3u: a disabled hook reports state "suspended", not none/installed',
     g3uProbe.processExitHookState === 'suspended', String(g3uProbe.processExitHookState))
   try {
-    process.emit('exit', 0)
+    emitSyntheticExit()
   } catch (error) {
     check('G3u: emitting exit threw', false, String(error))
   }
@@ -278,10 +291,10 @@ try {
   check('G3r setup: the new scope owns the hook', r.host.state.exitHookCtx === ctxB)
   for (const dispose of r.ctx.disposers) dispose() // the old scope, no longer owner
   check('G3r setup: the stale disposer did not stand the hook down',
-    exitListeners().length === 1 && r.host.state.exitHookCtx === ctxB,
+    exitListeners().length === exitBaseline + 1 && r.host.state.exitHookCtx === ctxB,
     JSON.stringify({ total: exitListeners().length }))
   try {
-    process.emit('exit', 0)
+    emitSyntheticExit()
   } catch (error) {
     check('G3r: emitting exit threw', false, String(error))
   }
@@ -302,7 +315,7 @@ try {
   await f.host.track(fId)
   for (const dispose of f.ctx.disposers) dispose()
   try {
-    process.emit('exit', 0)
+    emitSyntheticExit()
   } catch (error) {
     check('G3f: emitting exit threw', false, String(error))
   }
