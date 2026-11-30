@@ -82,7 +82,8 @@ function buttonWithText(tree, text) {
 
 const TEMP_IDS = ['session-091-alpha', 'session-091-beta']
 
-function makeStatus(keepDeleted, tempCount) {
+function makeStatus(keepDeleted, tempCount, opts) {
+  const extra = opts || {}
   return {
     ok: true,
     env: { plugin: '1.1.7', dshClient: '0.2.3', node: '24.9.0', platform: 'win32' },
@@ -95,6 +96,10 @@ function makeStatus(keepDeleted, tempCount) {
     tempCount,
     trash: { prunes: 0, kept: 0, bytes: 0 },
     keepDeleted,
+    // 1.1.7: the two reasons the cleanup cannot do its job. Rendered as their
+    // own rows in the host-checks badge instead of hiding in the API row.
+    storeQuarantined: extra.storeQuarantined,
+    configUnread: extra.configUnread,
   }
 }
 
@@ -156,7 +161,7 @@ function mountDetail(options) {
     requests.push({ url: target, method })
     const name = (target.split('dsh-temp-session.')[1] || '').split('?')[0]
     const body = (function () {
-      if (name === 'status') return makeStatus(keepDeleted, TEMP_IDS.length)
+      if (name === 'status') return makeStatus(keepDeleted, TEMP_IDS.length, opts)
       if (name === 'config') return makePolicy(keepDeleted)
       if (name === 'list') {
         return { ok: true, ids: TEMP_IDS.slice(), count: TEMP_IDS.length, maxKept: 20,
@@ -338,6 +343,33 @@ async function main() {
   }
   check('G5e: the permanent label carries the count placeholder',
     /'options\.purgePermanent': '[^']*\{n\}[^']*'/.test(bilBlock))
+
+  // ---- W. the two reasons the cleanup cannot work are visible ----------
+  // Fixes 1 and 2 add `storeQuarantined` / `configUnread` to status(); a field
+  // no page reads is a field nobody sees, so both must reach the badge a user
+  // actually looks at.
+  const healthy = await ready({ keepDeleted: true })
+  const healthyText = textOf(healthy.render())
+  check('W0: a healthy host shows no cleanup warning',
+    healthyText.indexOf('写入已暂停') < 0 && healthyText.indexOf('本轮不会清理') < 0,
+    healthyText.slice(0, 200))
+
+  const quarantined = await ready({
+    keepDeleted: true,
+    storeQuarantined: 'store unreadable, writes are refused until it can be read: EACCES',
+    configUnread: 'config not readable: EISDIR',
+  })
+  // The badge summary is collapsed by default; the row details live behind the
+  // toggle, which is where a user who is told "3/5" goes next.
+  const expander = findAll(quarantined.render(), (n) => !!(n.props && n.props['data-dsbs-health'] !== undefined))[0]
+  if (expander && typeof expander.props.onClick === 'function') expander.props.onClick()
+  const warnText = textOf(quarantined.render())
+  check('W1: a quarantined store is reported on the detail page',
+    warnText.indexOf('写入已暂停') >= 0, warnText.slice(0, 400))
+  check('W2: an unreadable config says nothing was deleted this run',
+    warnText.indexOf('本轮不会清理') >= 0, warnText.slice(0, 400))
+  check('W3: both warnings carry the host\'s own reason',
+    warnText.indexOf('EACCES') >= 0 && warnText.indexOf('EISDIR') >= 0, warnText.slice(0, 400))
 
   // ---- T. tidy-ups shipped in the same commit -------------------------
   check('T1: the openSessionFolder call has a watchdog like every other tempCall',
