@@ -164,26 +164,32 @@ function rule(selector) {
 
 // ---- PD-11: no stale next-version comment in the bundle -----------------
 {
-  // 1.1.7: the original assertion was `SRC.indexOf('1.1.7') < 0`, which pinned
-  // "the string appears nowhere". That was a proxy for what PD-11 actually
-  // guards: no comment may claim a version the bundle does not ship. The patch
-  // conventions require `1.1.7:` comment prefixes while `VERSION` stays 1.1.6
-  // (the release owner bumps it), so the assertion now pins the real rule —
-  // 1.1.7 may appear as a comment prefix, never as a version VALUE.
-  check('PD11: the bundle version is still 1.1.6', SRC.indexOf("var VERSION = '1.1.6'") >= 0)
-  check('PD11: 1.1.7 is never used as a version value',
-    !/['"]1\.1\.7['"]/.test(SRC))
-  const mentions = SRC.split(/\r?\n/)
-    .filter((line) => line.indexOf('1.1.7') >= 0)
-  check('PD11: every 1.1.7 mention lives in a comment',
-    mentions.length > 0 && mentions.every((line) => {
-      const text = line.trim()
-      return text.startsWith('//') || text.startsWith('*') || text.startsWith('/*')
-    }),
-    mentions.filter((line) => {
-      const text = line.trim()
-      return !(text.startsWith('//') || text.startsWith('*') || text.startsWith('/*'))
-    }).slice(0, 3))
+  // PD-11 guards one thing: a comment must never claim a version this bundle
+  // does not ship. The original form pinned that with `SRC.indexOf('1.1.7') < 0`
+  // — "the next version appears nowhere" — which was only true while 1.1.7 was
+  // unreleased. Now that 1.1.7 IS the shipped version, the durable form is a
+  // comparison: every 1.x marker in the bundle must be at or below `VERSION`.
+  // Written as a comparison on purpose, so the next bump does not have to touch
+  // this file (and so a stray `1.2.0:` comment written before its release fails
+  // here instead of shipping as a promise).
+  const shipped = (SRC.match(/var VERSION = '([0-9.]+)'/) || [])[1] || ''
+  const cmpVersion = (a, b) => {
+    const left = a.split('.').map((n) => parseInt(n, 10) || 0)
+    const right = b.split('.').map((n) => parseInt(n, 10) || 0)
+    for (let i = 0; i < 3; i += 1) {
+      if (left[i] !== right[i]) return left[i] - right[i]
+    }
+    return 0
+  }
+  // Only the 1.x range: the bundle legitimately name-drops other projects'
+  // versions (host 0.2.3-alpha.2, vendored libs); those are not ours to police.
+  const future = shipped
+    ? Array.from(new Set(SRC.match(/\b1\.\d+\.\d+\b/g) || []))
+      .filter((token) => cmpVersion(token, shipped) > 0)
+    : ['VERSION not found']
+  check('PD11: no 1.x version above the shipped one appears in the bundle',
+    shipped.length > 0 && future.length === 0,
+    { shipped, future })
 }
 
 // ---- PD-12: the settings page subscribes even when configForms is late ---
