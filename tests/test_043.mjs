@@ -68,25 +68,22 @@ async function main() {
   const ctx1 = makeEffectCtx()
   host.register(ctx1)
 
-  // 1.1.7: the count is back to one — only the scheduler owns an effect. The
-  // quit hook deliberately does not (see installExitHook(): the host disposes
-  // the fiber BEFORE process.exit(), so an effect-owned exit hook could never
-  // run). The property this pins is unchanged: EXACTLY one effect per concern
-  // per apply, never a duplicate.
-  check('effect: first apply binds the scheduler once',
-    ctx1.effectCalls === 1, 'calls=' + ctx1.effectCalls)
+  // 1.1.7: two effects per apply again — the scheduler and the quit hook each
+  // own one, because the hook's DISPOSER is the only place that can tell a
+  // disable from a quit (see installExitHook()). The property this pins is
+  // unchanged: EXACTLY one effect per concern per apply, never a duplicate.
+  check('effect: first apply binds the scheduler and the quit hook once each',
+    ctx1.effectCalls === 2, 'calls=' + ctx1.effectCalls)
   check('effect: first apply is managed', host.state.schedulerEffectBound === true)
   check('effect: timer is alive', host.state.scheduler.timer !== null)
   check('effect: first ctx owns the timer', host.state.schedulerCtx === ctx1)
-  // The hook is process-level, so disposing the scope must NOT take it away —
-  // that is the whole point of keeping it out of ctx.effect.
-  check('effect: the quit hook is not owned by the ctx', host.state.hooks === true)
+  check('effect: first ctx owns the quit hook effect', host.state.exitHookCtx === ctx1)
 
   const ctx2 = makeEffectCtx()
   host.register(ctx2)
-  check('effect: re-apply binds the new ctx', ctx2.effectCalls === 1, 'calls=' + ctx2.effectCalls)
+  check('effect: re-apply binds the new ctx', ctx2.effectCalls === 2, 'calls=' + ctx2.effectCalls)
   check('effect: new ctx owns the timer', host.state.schedulerCtx === ctx2)
-  check('effect: the quit hook is still installed', host.state.hooks === true)
+  check('effect: new ctx owns the quit hook effect', host.state.exitHookCtx === ctx2)
   check('effect: no duplicate timer', host.state.scheduler.timer !== null)
 
   // Cordis disposes the OLD scope AFTER the new one is up. Its stale cleanup
@@ -94,14 +91,19 @@ async function main() {
   for (const dispose of ctx1.disposers) dispose()
   check('effect: stale disposer leaves the new timer alive', host.state.scheduler.timer !== null)
   check('effect: stale disposer does not clear ownership', host.state.schedulerCtx === ctx2)
-  check('effect: stale disposer leaves the quit hook alone', host.state.hooks === true)
+  // The reload case: the old scope's cleanup must not stand the live hook down.
+  check('effect: stale disposer leaves the live quit hook alone',
+    host.state.hooks === true && host.state.exitHookCtx === ctx2)
 
   for (const dispose of ctx2.disposers) dispose()
   check('effect: current disposer stops the timer', host.state.scheduler.timer === null)
   check('effect: ownership is released', host.state.schedulerCtx === null)
   check('effect: unmanaged state is reported', host.status().schedule.managed === false)
-  check('effect: disposing the current scope keeps the quit hook armed',
-    host.state.hooks === true)
+  // The hook's listener is deliberately NOT removed here (see test_089 G3t),
+  // only its ownership is released — `hooks === false` is the "no live scope"
+  // signal the disposer uses.
+  check('effect: the current disposer releases the quit hook ownership',
+    host.state.hooks === false && host.state.exitHookCtx === null)
 
   // ---- 2. watchdog and rollback are present in the shipped source ---------
   check('status: a timeout is passed to the status call',

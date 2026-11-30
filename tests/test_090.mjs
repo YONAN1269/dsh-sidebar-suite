@@ -366,6 +366,60 @@ try {
   check('G4j: the tracked session survives a comment-only config',
     fs.existsSync(g4hDir) === true, JSON.stringify(fs.existsSync(g4hDir)))
 
+  // ---- G4k: one answer to "will this process delete at exit" ------------
+  // `publicConfig()` reported the raw file value while `status()` and `probe()`
+  // applied the authorisation rule, so with an unreadable config the detail
+  // page showed the switch ON and the badge right next to it said nothing would
+  // be deleted. Three callers, one helper, one answer.
+  fs.rmSync(CONFIG, { force: true })
+  fs.mkdirSync(CONFIG)
+  const k = await boot('effective-delete')
+  const kConfig = await (await k.routes.get('/api/dsh-temp-session.config')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.config'))).json()
+  const kProbe = await (await k.routes.get('/api/dsh-temp-session.probe')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.probe'))).json()
+  check('G4k setup: the runtime value is still the factory "on"',
+    k.host.state.config.deleteOnExit === true && k.host.state.configLoaded === false,
+    JSON.stringify({ value: k.host.state.config.deleteOnExit, loaded: k.host.state.configLoaded }))
+  check('G4k: status, config and probe give the same answer',
+    k.status.deleteOnExit === false && kConfig.deleteOnExit === false && kProbe.deletesOnExit === false,
+    JSON.stringify({
+      status: k.status.deleteOnExit,
+      config: kConfig.deleteOnExit,
+      probe: kProbe.deletesOnExit,
+    }))
+  fs.rmdirSync(CONFIG)
+
+  // ---- G4l: a lock that lifts is noticed without an mtime change --------
+  // The early return in refreshConfigIfChanged() was `stamp unchanged → stop`.
+  // A placeholder being hydrated or a scan ending leaves mtime and size alone,
+  // so "config unreadable" stuck for the rest of the run: the boot purge stayed
+  // disabled and the badge kept warning about a file that had been readable for
+  // an hour. No trustworthy answer means no early exit.
+  writeConfig(FULL_CONFIG.replace('DELETE_ON_EXIT=off', 'DELETE_ON_EXIT=on'))
+  const lockedDenied = setReadDenied(CONFIG, true)
+  const l = lockedDenied ? await boot('lock-lifts') : null
+  check('G4l setup: the boot read really failed', !!l && l.host.state.configLoaded === false &&
+    typeof l.status.configUnread === 'string',
+    JSON.stringify(l ? { loaded: l.host.state.configLoaded, unread: l.status.configUnread } : null))
+  setReadDenied(CONFIG, false)
+  const recovered = l
+    ? await (await l.routes.get('/api/dsh-temp-session.status')
+      .fetch(new Request('http://localhost/api/dsh-temp-session.status'))).json()
+    : {}
+  check('G4l: the config is re-read once the lock lifts, even with the same stamp',
+    l && recovered.configUnread === undefined && recovered.deleteOnExit === true,
+    JSON.stringify({ unread: recovered.configUnread, deleting: recovered.deleteOnExit }))
+
+  // A save is the other way to obtain a trustworthy answer, so it must clear
+  // the stale reason too — otherwise the badge keeps saying "unreadable this
+  // run" over a file the user just wrote through the page.
+  if (l) l.host.state.configUnread = 'sentinel: a reason from before the recovery'
+  const savedAfterRecovery = l ? l.host.saveConfig({ maxKept: 31 }) : { ok: false }
+  check('G4l: a successful save clears the stale "unreadable" reason',
+    savedAfterRecovery.ok === true && l && l.host.state.configUnread === '',
+    JSON.stringify({ ok: savedAfterRecovery.ok, unread: l && l.host.state.configUnread }))
+
   // ---- G4g: source contract — one atomic writer for all three files ----
   const saveBody = (HOST_SRC.split('function saveConfig(patch)')[1] || '').split('function publicConfig')[0]
   check('G4 config write: saveConfig writes through a temp file, like the store and the trash',

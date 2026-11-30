@@ -251,6 +251,7 @@ try {
   fs.rmdirSync(STORE)
   fs.writeFileSync(STORE, healthyStore, 'utf8')
   const hashBefore = sha256(STORE)
+  const prunesBefore = d.host.state.trashPrunes
   const quitReport = d.host.purgeSync('process-exit', { keepDeleted: false, keepDeletedDays: 7 })
   const quitLastPurge = d.host.state.lastPurge
   check('G2d quit path: sessions whose records could not be read are not deleted',
@@ -259,6 +260,13 @@ try {
   check('G2d quit path: the tracking file is not rewritten by a refused purge',
     sha256(STORE) === hashBefore,
     JSON.stringify({ same: sha256(STORE) === hashBefore }))
+  // 1.1.7: skipping the session purge must not also skip the trash retention
+  // pass — that one is driven by entry mtimes, not by the tracking file, and the
+  // sibling "nothing tracked" branch prunes for the same reason: a machine that
+  // always quits in this state would otherwise never expire the trash.
+  check('G2d quit path: the trash retention pass still runs',
+    typeof prunesBefore === 'number' && d.host.state.trashPrunes === prunesBefore + 1,
+    JSON.stringify({ before: prunesBefore, after: d.host.state.trashPrunes }))
   check('G2d quit path: the skip names the real reason',
     /unreadable/.test(String(quitReport && quitReport.skipped)) &&
     /unreadable/.test(String(quitLastPurge && quitLastPurge.skipped)),
@@ -308,6 +316,49 @@ try {
   check('G2e: a normal manual purge still reports success',
     !!happyResponse && happyResponse.ok === true && happyResponse.removed >= 1,
     JSON.stringify({ ok: happyResponse && happyResponse.ok, removed: happyResponse && happyResponse.removed }))
+
+  // ---- G2f: the quarantine wording matches what actually happened ------
+  // The status reason said "its bytes were parked next to it" as soon as the
+  // store was classified corrupt — but the parking happens on the next WRITE, so
+  // for every store that had not been written yet the page claimed a forensic
+  // copy that did not exist.
+  const tornForWording = '{"version":1,"sessions":["session-wording-torn"'
+  fs.writeFileSync(STORE, tornForWording, 'utf8')
+  const w = await boot('quarantine-wording')
+  const wordingBefore = await (await w.routes.get('/api/dsh-temp-session.status')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.status'))).json()
+  check('G2f: before any write the reason promises the park instead of claiming it',
+    typeof wordingBefore.storeQuarantined === 'string' &&
+    /next write will park/.test(wordingBefore.storeQuarantined) &&
+    !/parked at/.test(wordingBefore.storeQuarantined),
+    JSON.stringify(wordingBefore.storeQuarantined))
+  await w.host.track('session-wording-kept')
+  const parkedAt = w.host.state.storeQuarantinedAt
+  check('G2f: the park really happened, and the recorded path holds the torn bytes',
+    typeof parkedAt === 'string' && /\.corrupt-\d+-\d+/.test(parkedAt) &&
+    fs.existsSync(parkedAt) && fs.readFileSync(parkedAt, 'utf8') === tornForWording,
+    JSON.stringify(parkedAt))
+
+  // The two sentences, with the corrupt state held still on purpose: a
+  // successful write legitimately clears it, and what is being pinned here is
+  // that the wording follows the parked PATH and not the classification alone.
+  w.host.state.storeCorrupt = true
+  w.host.state.storeQuarantinedAt = ''
+  w.host.state.storeReadError = 'store read failed: Unexpected end of JSON input'
+  const unParked = await (await w.routes.get('/api/dsh-temp-session.status')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.status'))).json()
+  check('G2f: without a parked path the reason promises the park, it does not claim it',
+    typeof unParked.storeQuarantined === 'string' &&
+    /next write will park/.test(unParked.storeQuarantined) &&
+    !/parked at/.test(unParked.storeQuarantined),
+    JSON.stringify(unParked.storeQuarantined))
+  w.host.state.storeQuarantinedAt = 'C:/tmp/temp-sessions.json.corrupt-123-456-1'
+  const parked = await (await w.routes.get('/api/dsh-temp-session.status')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.status'))).json()
+  check('G2f: with a parked path the reason names the file',
+    typeof parked.storeQuarantined === 'string' &&
+    /parked at: C:\/tmp\/temp-sessions\.json\.corrupt-123-456-1/.test(parked.storeQuarantined),
+    JSON.stringify(parked.storeQuarantined))
 
   // ---- G2c: source contract — no write without a safe destination --------
   // A refused quarantine cannot be produced portably at runtime (the rename

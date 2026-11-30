@@ -1,31 +1,40 @@
-// dsh-sidebar-suite 1.1.7 — G3: the quit hook is a PROCESS-level listener, and
-// it must still fire on a normal quit.
+// dsh-sidebar-suite 1.1.7 — G3: the quit hook must tell a DISABLE from a QUIT.
 //
-// Two builds of 1.1.7 got this wrong in opposite directions, so both halves are
-// pinned here:
+// History, because this file has been wrong twice already:
 //
 //   1.1.6 had no disposer at all: disabling the plugin stopped the scheduler and
 //   left the exit listener armed, so quitting DSH deleted sessions on behalf of
 //   a plugin the user had switched off.
 //
-//   An early 1.1.7 fixed that by owning the hook through `hostCtx.effect(...)`,
-//   like the daily scheduler. That fixed the annoyance and broke the feature:
-//   the desktop host runs `await running.shutdown.shutdown(0)` (which unloads
-//   the root fiber and therefore awaits every effect disposer) BEFORE
-//   `process.exit()`. The disposer removed the listener one step before the
-//   event it was waiting for, so the quit cleanup could never run on any
-//   graceful path — only the next launch's boot pass cleaned up.
+//   The first 1.1.7 build owned the hook through `ctx.effect` and removed the
+//   listener in the disposer. The desktop host runs
+//   `await running.shutdown.shutdown(0)` — which unloads the root fiber, i.e.
+//   awaits every effect disposer — BEFORE `process.exit()`. So the listener was
+//   removed one step before the event it was waiting for, and no graceful quit
+//   ever cleaned up.
 //
-// 1.1.7 ships the 1.1.6 shape: `process.once('exit', wrapped)`, keyed on
-// `globalThis[EXIT_HOOK_KEY]`, a new install replacing the previous one, and
-// deliberately NO disposer. "A disabled plugin must stop deleting" and
-// "quitting must still delete" cannot share one disposer because the host takes
-// the same unload path for both. The accepted consequence — a disabled plugin's
-// already-tracked sessions are still cleaned up at quit, into the trash where
-// they stay restorable for KEEP_DELETED_DAYS — is asserted in G3a rather than
-// papered over.
+//   The second 1.1.7 build kept the listener forever and gave up on telling the
+//   two teardowns apart.
 //
-// G3d is the guard that would have caught the second bug.
+// This build keeps the listener and uses the disposer as the one place that
+// KNOWS which teardown it is. Measured against a real Cordis, the top fiber's
+// state inside the disposer is:
+//
+//   whole-tree teardown (quitting):  top moved   → purgeRan: true
+//   targeted teardown (disabling):   top same    → purgeRan: false
+//
+// so the disposer records "top state changed?" and the handler acts on it at
+// 'exit'. Never a literal: Cordis stores `fiber.state` as a bare number with no
+// exported enum.
+//
+// Four lifecycles, four guards:
+//   G3t whole-tree teardown → still purges
+//   G3u targeted dispose    → does not purge, record untouched
+//   G3r hot reload          → the live instance re-arms the hook
+//   G3f unreadable state    → fail open, i.e. still purges (1.1.6 behaviour)
+//
+// The fake ctx carries a real `fiber.parent` chain whose top `state` the test
+// moves, so none of this depends on whether Cordis is installed on the machine.
 //
 // Everything runs against a throwaway DSH_HOME. No machine-specific paths.
 import fs from 'node:fs'
@@ -52,9 +61,20 @@ const STORE = path.join(DATA_DIR, 'temp-sessions.json')
 const CONFIG = path.join(DATA_DIR, 'temp-session-config.txt')
 const TRASH = path.join(DATA_DIR, 'trash')
 
-/** A ctx that owns effects, the way Cordis does: run now, dispose later. */
-function makeEffectCtx(routes) {
+/**
+ * A ctx shaped like Cordis': an effect that runs now and disposes later, plus a
+ * `fiber` whose top-level ancestor carries a mutable `state`.
+ *
+ * `topState` is what the code is allowed to COMPARE, never to interpret — the
+ * test only ever moves it to a different value to model "the whole tree is
+ * being unloaded".
+ */
+function makeLifecycleCtx(routes, options) {
+  const opts = options || {}
+  const top = { state: opts.topState === undefined ? 2 : opts.topState, parent: null }
   const ctx = {
+    top,
+    fiber: opts.withFiber === false ? undefined : { state: 2, parent: top },
     effectCalls: 0,
     disposers: [],
     effect(fn) {
@@ -108,13 +128,20 @@ function storeSessions() {
   }
 }
 
+/** Every lifecycle starts from an empty tracking list, as a fresh quit would. */
+function resetStore() {
+  fs.mkdirSync(DATA_DIR, { recursive: true })
+  fs.writeFileSync(STORE, JSON.stringify({ version: 1, sessions: [] }, null, 2), 'utf8')
+}
+
 let seq = 0
-async function boot(tag, hostOptions) {
+async function boot(tag, options) {
+  const opts = options || {}
   seq += 1
   const mod = await import(HOST + '?v089=' + tag + '-' + seq)
   const routes = new Map()
-  const ctx = makeEffectCtx(routes)
-  const host = mod.createTempSessionHost(ctx, hostOptions)
+  const ctx = makeLifecycleCtx(routes, opts)
+  const host = mod.createTempSessionHost(ctx, opts.hostOptions)
   host.register(ctx)
   return { host, routes, mod, ctx }
 }
@@ -122,162 +149,151 @@ async function boot(tag, hostOptions) {
 try {
   fs.mkdirSync(DATA_DIR, { recursive: true })
   // DELETE_ON_EXIT=on is what makes an escape here fatal: the quit hook will
-  // really delete, so "the session survives" can only mean the hook was gone.
+  // really delete, so "the session survives" can only mean the hook stood down.
   fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=on\nSCHEDULE_DELETE=off\nKEEP_DELETED=on\n', 'utf8')
 
-  // ---- G3a: the injectable seam, and the accepted trade ------------------
-  // `opts.hooks.onExit` is how the suites drive the quit path without exiting
-  // Node. Disposing the plugin scope no longer neutralises it — that is the
-  // trade this release accepts: what the plugin already tracked is cleaned up
-  // at quit, into the trash, exactly as 1.1.6 promised when it was created.
-  const handlers = []
-  const injected = await boot('injected', { hooks: { onExit(handler) { handlers.push(handler) } } })
-  const injectedId = 'session-dispose-injected'
-  const injectedDir = makeSession('ws-dispose', injectedId)
-  await injected.host.track(injectedId)
-  check('G3a setup: the quit hook was injected', handlers.length === 1, String(handlers.length))
-  check('G3a setup: the hook is live before disposal', injected.host.state.hooks === true)
-  for (const dispose of injected.ctx.disposers) dispose()
-  check('G3a: the hook is not owned by the plugin scope, so disposal keeps it armed',
-    injected.host.state.hooks === true, String(injected.host.state.hooks))
-  for (const handler of handlers) {
-    try { handler() } catch (error) { check('G3a: the injected handler threw', false, String(error)) }
-  }
-  check('G3a: a disabled plugin still cleans up its own sessions at quit',
-    fs.existsSync(injectedDir) === false,
-    'session dir exists=' + fs.existsSync(injectedDir) +
-    ' tracked=' + JSON.stringify(injected.host.state.tracked))
-  check('G3a: the cleanup is recoverable — the bytes are in the trash',
-    trashEntries().length >= 1, JSON.stringify(trashEntries()))
-  check('G3a: the id is no longer tracked after the quit pass',
-    !injected.host.state.tracked.includes(injectedId),
-    JSON.stringify(injected.host.state.tracked))
-
-  // ---- G3b: the real process hook, one per process ----------------------
-  const real = await boot('process')
-  const h1 = globalThis[EXIT_KEY]
-  check('G3b setup: a process exit listener was installed', typeof h1 === 'function' &&
-    exitListeners().includes(h1))
-  const realId = 'session-dispose-process'
-  const realDir = makeSession('ws-dispose', realId)
-  await real.host.track(realId)
-
-  // A hot reload imports this module again: a NEW instance, with fresh module
-  // state, applies on top of the live one. The new instance must take the hook
-  // over instead of leaving two listeners (1.1.6 contract) — a second purge at
-  // quit would run against a stale tracked list and race the same store file.
-  //
-  // DELETE_ON_EXIT is switched off for this one boot so the incoming instance's
-  // boot pass does not eat the fixture this section is watching; it goes back
-  // to on before G3d, which is the section that needs a real purge.
-  fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=off\nSCHEDULE_DELETE=off\nKEEP_DELETED=on\n', 'utf8')
-  const reload = await boot('process-reload')
-  fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=on\nSCHEDULE_DELETE=off\nKEEP_DELETED=on\n', 'utf8')
-  const h2 = globalThis[EXIT_KEY]
-  check('G3b: a reloaded instance replaces the previous process listener',
-    typeof h2 === 'function' && h2 !== h1 &&
-    exitListeners().includes(h2) && !exitListeners().includes(h1),
-    JSON.stringify({ total: exitListeners().length }))
-
-  // Cordis disposes the OLD scope after the new one is up. Disposal has no say
-  // over the hook any more, so the old scope's cleanup is simply a no-op here.
-  for (const dispose of real.ctx.disposers) dispose()
-  check('G3b: a stale disposer leaves the hook installed',
-    globalThis[EXIT_KEY] === h2 && exitListeners().includes(h2))
-
-  for (const dispose of reload.ctx.disposers) dispose()
-  check('G3b: disposing the current scope leaves the hook installed too',
-    globalThis[EXIT_KEY] === h2 && exitListeners().includes(h2),
-    JSON.stringify({ key: typeof globalThis[EXIT_KEY], total: exitListeners().length }))
-  check('G3b: the tracked session is untouched by disposal alone',
-    fs.existsSync(realDir), 'session dir exists=' + fs.existsSync(realDir))
-
-  // ---- G3c: a ctx without effect still installs the hook ----------------
-  // Older Cordis versions and plain test doubles have no effect(); the hook
-  // must still install rather than throw or silently do nothing.
-  const plainRoutes = new Map()
-  const plainCtx = {
-    get(name) {
-      if (name === 'connection') return { fetch: { register(spec) { plainRoutes.set(spec.path, spec) } } }
-      return null
-    },
-    logger: { debug() {}, warn() {}, info() {}, error() {} },
-  }
-  seq += 1
-  const plainMod = await import(HOST + '?v089=plain-' + seq)
-  const plainHost = plainMod.createTempSessionHost(plainCtx)
-  plainHost.register(plainCtx)
-  // register() fires ensureReady() without awaiting it; let that pass settle so
-  // its store read cannot land after this suite removed its throwaway home.
-  await new Promise((resolve) => setTimeout(resolve, 30))
-  check('G3c: an effect-less ctx still installs the quit hook',
-    plainHost.state.hooks === true && typeof globalThis[EXIT_KEY] === 'function')
-
-  // ---- G3d: THE P0 — a normal quit purges after the fiber is disposed ----
-  // The desktop host shuts down in this order:
-  //   await running.shutdown.shutdown(0)   → unloads the root fiber, i.e. runs
-  //                                          every ctx.effect disposer
-  //   await send({ type: 'shutdown-complete' })
-  //   if (process.connected) process.disconnect()
-  //   if (running !== void 0) process.exit()
-  // `dispose` is `await app.current?.fiber.dispose()`, so the disposers finish
-  // BEFORE 'exit' fires. This case reproduces exactly that: register normally,
-  // run every disposer of the owning scope, then emit 'exit' the way the host's
-  // process.exit() would. With the hook inside ctx.effect the emission finds no
-  // listener and both assertions below are red.
-  fs.writeFileSync(STORE, JSON.stringify({ version: 1, sessions: [] }, null, 2), 'utf8')
-  const quit = await boot('normal-quit')
-  const quitId = 'session-normal-quit'
-  const quitDir = makeSession('ws-quit', quitId)
-  await quit.host.track(quitId)
-  check('G3d setup: the session is tracked and on disk',
-    quit.host.state.tracked.includes(quitId) && fs.existsSync(quitDir),
-    JSON.stringify(quit.host.state.tracked))
-  check('G3d setup: exactly one quit listener is armed for this process',
+  // ---- G3t: whole-tree teardown — quitting still purges ------------------
+  // The host unloads the root fiber (running every disposer) and only then
+  // exits. Because the whole tree is going away, the top fiber has moved on by
+  // the time our disposer runs — that difference is the entire signal.
+  resetStore()
+  const t = await boot('tree-teardown', { topState: 2 })
+  const tId = 'session-tree-teardown'
+  const tDir = makeSession('ws-quit', tId)
+  await t.host.track(tId)
+  check('G3t setup: the session is tracked and on disk',
+    t.host.state.tracked.includes(tId) && fs.existsSync(tDir),
+    JSON.stringify(t.host.state.tracked))
+  check('G3t setup: exactly one quit listener is armed for this process',
     exitListeners().length === 1, JSON.stringify(exitListeners().length))
-
-  // The fiber teardown: every effect of the scope that owns the plugin runs its
-  // disposer. The scheduler stops here; the quit hook must not.
-  for (const dispose of quit.ctx.disposers) dispose()
-  check('G3d: the fiber teardown really ran (the scheduler is gone)',
-    quit.host.state.scheduler.timer === null, String(quit.host.state.scheduler.timer))
-  check('G3d: the quit listener survives the fiber teardown',
-    typeof globalThis[EXIT_KEY] === 'function' && exitListeners().includes(globalThis[EXIT_KEY]),
-    JSON.stringify({ key: typeof globalThis[EXIT_KEY], total: exitListeners().length }))
-
+  t.ctx.top.state = 5 // the whole tree is unloading, as measured on real Cordis
+  for (const dispose of t.ctx.disposers) dispose()
+  check('G3t: the fiber teardown really ran (the scheduler is gone)',
+    t.host.state.scheduler.timer === null, String(t.host.state.scheduler.timer))
+  check('G3t: the listener is still on the process after the teardown',
+    exitListeners().length === 1 && typeof globalThis[EXIT_KEY] === 'function',
+    JSON.stringify({ total: exitListeners().length, key: typeof globalThis[EXIT_KEY] }))
   try {
     process.emit('exit', 0)
   } catch (error) {
-    check('G3d: emitting exit threw', false, String(error))
+    check('G3t: emitting exit threw', false, String(error))
   }
-  check('G3d exit hook: a normal quit still purges after the fiber is disposed',
-    fs.existsSync(quitDir) === false,
-    'session dir exists=' + fs.existsSync(quitDir) +
-    ' tracked=' + JSON.stringify(quit.host.state.tracked))
-  check('G3d: the bytes went to the trash, so the delete is recoverable',
-    trashEntries().some((name) => name.indexOf(quitId) >= 0), JSON.stringify(trashEntries()))
-  check('G3d: the tracking file no longer lists the session',
+  check('G3t tree teardown: quitting still purges',
+    fs.existsSync(tDir) === false,
+    'session dir exists=' + fs.existsSync(tDir) +
+    ' tracked=' + JSON.stringify(t.host.state.tracked))
+  check('G3t: the bytes went to the trash, so the delete is recoverable',
+    trashEntries().some((name) => name.indexOf(tId) >= 0), JSON.stringify(trashEntries()))
+  check('G3t: the tracking file no longer lists the session',
     storeSessions().length === 0, JSON.stringify(storeSessions()))
+
+  // ---- G3u: targeted dispose — disabling stops the quit purge ------------
+  // Only this plugin's scope is disposed; the top fiber is untouched, so the
+  // disposer must conclude "switched off, not quitting". The listener stays (it
+  // cannot be removed without breaking G3t) and simply does nothing.
+  resetStore()
+  const u = await boot('targeted-dispose', { topState: 2 })
+  const uId = 'session-targeted-keep'
+  const uDir = makeSession('ws-disabled', uId)
+  await u.host.track(uId)
+  for (const dispose of u.ctx.disposers) dispose()
+  check('G3u setup: the listener is still armed after a targeted teardown',
+    exitListeners().length === 1, JSON.stringify(exitListeners().length))
+  check('G3u: the host knows the hook is no longer owned by a live scope',
+    u.host.state.hooks === false, String(u.host.state.hooks))
+  try {
+    process.emit('exit', 0)
+  } catch (error) {
+    check('G3u: emitting exit threw', false, String(error))
+  }
+  check('G3u targeted dispose: a disabled plugin no longer deletes on quit',
+    fs.existsSync(uDir) === true,
+    'session dir exists=' + fs.existsSync(uDir) +
+    ' tracked=' + JSON.stringify(u.host.state.tracked))
+  check('G3u: the id is still in the tracking file',
+    storeSessions().includes(uId), JSON.stringify(storeSessions()))
+
+  // ---- G3r: hot reload — the live instance re-arms the hook --------------
+  // A reload mounts the new scope BEFORE the old one disposes, so the old
+  // scope's cleanup must not suspend the hook the new one just armed.
+  resetStore()
+  const r = await boot('reload-a', { topState: 2 })
+  const rId = 'session-reload'
+  const rDir = makeSession('ws-reload', rId)
+  await r.host.track(rId)
+  const ctxB = makeLifecycleCtx(new Map(), { topState: 2 })
+  r.host.register(ctxB)
+  check('G3r setup: the new scope owns the hook', r.host.state.exitHookCtx === ctxB)
+  for (const dispose of r.ctx.disposers) dispose() // the old scope, no longer owner
+  check('G3r setup: the stale disposer did not stand the hook down',
+    exitListeners().length === 1 && r.host.state.exitHookCtx === ctxB,
+    JSON.stringify({ total: exitListeners().length }))
+  try {
+    process.emit('exit', 0)
+  } catch (error) {
+    check('G3r: emitting exit threw', false, String(error))
+  }
+  check('G3r reload: the session is still cleaned up at quit',
+    fs.existsSync(rDir) === false,
+    'session dir exists=' + fs.existsSync(rDir))
+  check('G3r: the tracking file was written by the live instance',
+    storeSessions().length === 0, JSON.stringify(storeSessions()))
+
+  // ---- G3f: the state cannot be read — fail open, keep deleting ----------
+  // A ctx without a fiber (old host, test double) gives no signal at all. The
+  // rule is "only suspend when the state was read AND is unchanged", so this
+  // keeps the 1.1.6 behaviour instead of silently never cleaning up.
+  resetStore()
+  const f = await boot('no-fiber', { withFiber: false })
+  const fId = 'session-no-fiber'
+  const fDir = makeSession('ws-unknown', fId)
+  await f.host.track(fId)
+  for (const dispose of f.ctx.disposers) dispose()
+  try {
+    process.emit('exit', 0)
+  } catch (error) {
+    check('G3f: emitting exit threw', false, String(error))
+  }
+  check('G3f fail-open: an unreadable top state keeps the 1.1.6 behaviour',
+    fs.existsSync(fDir) === false,
+    'session dir exists=' + fs.existsSync(fDir) +
+    ' tracked=' + JSON.stringify(f.host.state.tracked))
 
   // ---- G3e: source contract -------------------------------------------
   const hookBody = (HOST_SRC.split('const EXIT_HOOK_KEY')[1] || '').split('// daily cleanup scheduler')[0]
-  check('G3e: the hook is a plain process listener',
-    /process\.once\('exit', wrapped\)/.test(hookBody), hookBody.slice(0, 160))
-  check('G3e: the hook is NOT registered through ctx.effect',
-    !/hostCtx\.effect\(/.test(hookBody) && !/\.effect\([\s\S]{0,200}?quit cleanup/.test(hookBody),
-    'installExitHook still routes through ctx.effect')
-  check('G3e: installExitHook takes no ctx', /function installExitHook\(\)/.test(HOST_SRC) &&
-    !/function installExitHook\(hostCtx\)/.test(HOST_SRC))
-  check('G3e: register installs it without a ctx', /installExitHook\(\)/.test(HOST_SRC))
-  check('G3e: no disposer path removes the listener any more',
-    !/delete globalThis\[EXIT_HOOK_KEY\]/.test(HOST_SRC))
-  // The "why" has to survive in the source, or the next reader will helpfully
-  // move this back into ctx.effect and silently break every graceful quit.
-  check('G3e: the comment records the host shutdown order that forbids ctx.effect',
+  const effectAt = hookBody.indexOf('hostCtx.effect(() => {')
+  const disposerBody = effectAt >= 0
+    ? hookBody.slice(hookBody.indexOf('return function ()', effectAt),
+      hookBody.indexOf("}, 'dsh-sidebar-suite: quit cleanup')", effectAt))
+    : ''
+  check('G3e: the hook is registered through ctx.effect',
+    effectAt >= 0, 'installExitHook does not own an effect')
+  check('G3e: the disposer decides the suspension from the top fiber state',
+    disposerBody.length > 0 && /topFiberState\(boundCtx\)/.test(disposerBody) &&
+    /exitHookSuspended = true/.test(disposerBody), disposerBody.slice(0, 240))
+  check('G3e: the disposer never removes the process listener',
+    disposerBody.length > 0 && !/process\.removeListener/.test(disposerBody) &&
+    !/process\.off\(/.test(disposerBody), disposerBody.slice(0, 240))
+  check('G3e: it compares against the state read at mount, never a literal',
+    /exitHookTopState !== 'unknown'/.test(disposerBody) &&
+    /now === exitHookTopState/.test(disposerBody) &&
+    !/===\s*\d/.test(disposerBody), disposerBody.slice(0, 240))
+  check('G3e: only "read at mount AND unchanged" suspends the hook',
+    /if \(exitHookTopState !== 'unknown' && now === exitHookTopState\)/.test(disposerBody),
+    disposerBody.slice(0, 240))
+  check('G3e: the mount state is captured in attach, not in the handler',
+    /exitHookTopState = hostCtx \? topFiberState\(hostCtx\) : 'unknown'/.test(hookBody) &&
+    /if \(exitHookSuspended\) return/.test(hookBody))
+  check('G3e: register passes the ctx back in',
+    /installExitHook\(hostCtx\)/.test(HOST_SRC))
+  // The rationale has to survive in the source, or the next reader will
+  // "simplify" this back into a removeListener and break every graceful quit.
+  check('G3e: the comment keeps the measured evidence and the host shutdown order',
     /shutdown\.shutdown\(0\)/.test(HOST_SRC) &&
     /fiber\.dispose\(\)/.test(HOST_SRC) &&
-    /process\.exit\(\)/.test(HOST_SRC),
-    'installExitHook lost the host-source rationale')
+    /"mode":"tree"/.test(HOST_SRC) &&
+    /"mode":"targeted"/.test(HOST_SRC),
+    'the lifecycle rationale was removed from installExitHook')
 } catch (error) {
   check('test harness did not throw', false, (error && error.stack) || String(error))
 } finally {

@@ -133,9 +133,16 @@ try {
 
   // ---- G1d: source contract — the gate is the authorisation, not the flag -
   const readyBody = (HOST_SRC.split('function ensureReady()')[1] || '').split('function purgeOnExit')[0]
+  // 1.1.7: the rule moved into one helper because three callers reported it
+  // differently (`publicConfig()` shipped the raw file value). The gate is now
+  // the helper, and the helper is where "a successful read AND an explicit on"
+  // has to live — pinned here so the rule cannot be relaxed while the call site
+  // still looks right.
+  const gateBody = (HOST_SRC.split('function effectiveDeleteOnExit()')[1] || '').split('\n}')[0]
   check('G1d: the boot purge requires a successful read AND an explicit on',
-    /state\.configLoaded === true && state\.config\.deleteOnExit === true/.test(readyBody),
-    readyBody.slice(0, 400))
+    /const authorized = effectiveDeleteOnExit\(\)/.test(readyBody) &&
+    /state\.configLoaded === true && state\.config\.deleteOnExit === true/.test(gateBody),
+    readyBody.slice(0, 400) + ' || ' + gateBody.slice(0, 200))
   check('G1d: the old bare-flag gate is gone',
     !/if \(state\.config\.deleteOnExit && !state\.bootPurged\)/.test(HOST_SRC))
   check('G1d: the "deletion is the safe direction" rationale is gone',

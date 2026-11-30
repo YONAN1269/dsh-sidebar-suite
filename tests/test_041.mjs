@@ -91,7 +91,11 @@ try {
     // Review fix: the install is now process-global idempotent (a reload
     // replaces the previous instance's handler), so the wiring is
     // handler → wrapped → process.once instead of a direct inline purge.
-    /const handler = \(\) => \{[\s\S]{0,80}?purgeOnExit\(\)/.test(HOST_SRC) &&
+    // 1.1.7: the handler screens two things before it acts — "a newer instance
+    // replaced me" and "this instance was disabled rather than quit" — so the
+    // window grew. The anchor is the suspend check immediately before the call,
+    // not a bare widening.
+    /const handler = \(\) => \{[\s\S]{0,240}?if \(exitHookSuspended\) return[\s\S]{0,80}?purgeOnExit\(\)/.test(HOST_SRC) &&
     /process\.once\('exit', wrapped\)/.test(HOST_SRC))
   a.host.state.tracked = []
 

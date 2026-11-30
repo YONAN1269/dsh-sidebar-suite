@@ -380,7 +380,7 @@ async function main() {
   const healthy = await ready({ keepDeleted: true })
   const healthyText = textOf(healthy.render())
   check('W0: a healthy host shows no cleanup warning',
-    healthyText.indexOf('写入已暂停') < 0 && healthyText.indexOf('本轮不会清理') < 0,
+    healthyText.indexOf('临时会话记录有问题') < 0 && healthyText.indexOf('本轮不会清理') < 0,
     healthyText.slice(0, 200))
 
   const quarantined = await ready({
@@ -394,7 +394,8 @@ async function main() {
   if (expander && typeof expander.props.onClick === 'function') expander.props.onClick()
   const warnText = textOf(quarantined.render())
   check('W1: a quarantined store is reported on the detail page',
-    warnText.indexOf('写入已暂停') >= 0, warnText.slice(0, 400))
+    warnText.indexOf('临时会话记录有问题') >= 0 && warnText.indexOf('writes are refused') >= 0,
+    warnText.slice(0, 400))
   check('W2: an unreadable config says nothing was deleted this run',
     warnText.indexOf('本轮不会清理') >= 0, warnText.slice(0, 400))
   check('W3: both warnings carry the host\'s own reason',
