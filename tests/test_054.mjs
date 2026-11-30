@@ -75,6 +75,10 @@ function buttonsWithText(tree, text) {
 function buttonWithText(tree, text) {
   return buttonsWithText(tree, text)[0] || null
 }
+/** 1.1.7: the purge POSTs this view has sent so far. */
+function purgePosts(view) {
+  return view.requests.filter((r) => r.url.indexOf('dsh-temp-session.purge') >= 0 && r.method === 'POST')
+}
 
 const STATUS = {
   ok: true,
@@ -276,10 +280,20 @@ async function main() {
     timedOutText.slice(0, 320))
 
   // ---- A4. purge: "purging" text is replaced by the timeout wording -----
+  // 1.1.7: the bulk cleanup arms on the first click (it was the only bulk
+  // destructive control in the product without a confirmation), so every place
+  // that wants the request has to press twice. The watchdog assertions below
+  // are unchanged — only the number of clicks needed to start the POST is.
   const purgeView = await ready({ hangRoutes: new Set(['POST:purge']) })
   let purgeBtn = buttonWithText(purgeView.render(), '立即清理临时会话')
   check('A4: the purge button exists', !!purgeBtn)
   if (purgeBtn) purgeBtn.props.onClick()
+  await settle(); await settle()
+  check('A4: the first click only arms the purge',
+    purgePosts(purgeView).length === 0, JSON.stringify(purgePosts(purgeView).map((r) => r.url)))
+  const armedPurge = buttonWithText(purgeView.render(), '再点一次')
+  check('A4: the armed purge button is offered', !!armedPurge, textOf(purgeView.render()).slice(0, 240))
+  if (armedPurge) armedPurge.props.onClick()
   await settle(); await settle()
   const purgingBtn = buttonWithText(purgeView.render(), '清理中')
   check('A4: purge shows its busy text', !!purgingBtn && purgingBtn.props.disabled === true,
@@ -318,6 +332,10 @@ async function main() {
   const okView = await ready()
   const okBtn = buttonWithText(okView.render(), '立即清理临时会话')
   if (okBtn) okBtn.props.onClick()
+  await settle(); await settle()
+  // 1.1.7: arm, then confirm.
+  const okArmed = buttonWithText(okView.render(), '再点一次')
+  if (okArmed) okArmed.props.onClick()
   await settle(); await settle()
   const okText = textOf(okView.render())
   check('A6: the successful purge is reported', okText.indexOf('已移入最近删除') >= 0,

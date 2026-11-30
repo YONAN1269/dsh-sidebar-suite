@@ -360,6 +360,15 @@ async function main() {
   if (purgeButton) {
     purgeButton.props.onClick()
     await settle(); await tick()
+    // 1.1.7: one click arms the bulk delete, the second one performs it.
+    m.resetStateIdx()
+    const armedPurge = findAll(Component(), (n) => n.type === 'button' &&
+      String(JSON.stringify(n.children)).indexOf('再点一次') >= 0)[0]
+    check('detail: the armed purge button is offered', !!armedPurge)
+    if (armedPurge) {
+      armedPurge.props.onClick()
+      await settle(); await tick()
+    }
     m.resetStateIdx()
     const line = findAll(Component(), (n) => !!(n.props && n.props['data-dsbs-last-purge'] !== undefined))[0]
     check('detail: the purge report reaches the last-cleanup line immediately',

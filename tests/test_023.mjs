@@ -500,6 +500,14 @@ const purgeBtn = findAll(utree, (n) => n.type === 'button' && textOf(n).includes
 check('0.2.8: manual cleanup button renders', !!purgeBtn)
 if (purgeBtn) {
   purgeBtn.props.onClick()
+  await new Promise((r) => setTimeout(r, 20))
+  // 1.1.7: this bulk delete asks twice now — one click only arms it.
+  check('0.2.8: the first click does not purge yet',
+    !ui.requests.some((r) => r.url.includes('dsh-temp-session.purge')),
+    JSON.stringify(ui.requests.map((r) => r.url).filter((u) => u.includes('purge'))))
+  const armedPurge = findAll(ui.render(), (n) => n.type === 'button' && textOf(n).includes('再点一次'))[0]
+  check('0.2.8: the armed cleanup button is offered', !!armedPurge)
+  if (armedPurge) armedPurge.props.onClick()
   await new Promise((r) => setTimeout(r, 80))
   check('0.2.8: cleanup calls the purge route', ui.requests.some((r) => r.url.includes('dsh-temp-session.purge')))
   // 0.8.1: with the trash on, the copy went from "Removed 2" (a lie — they are

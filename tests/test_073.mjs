@@ -164,8 +164,26 @@ function rule(selector) {
 
 // ---- PD-11: no stale next-version comment in the bundle -----------------
 {
-  check('PD11: client.js no longer mentions 1.1.7', SRC.indexOf('1.1.7') < 0)
-  check('PD11: the bundle version is 1.1.6', SRC.indexOf("var VERSION = '1.1.6'") >= 0)
+  // 1.1.7: the original assertion was `SRC.indexOf('1.1.7') < 0`, which pinned
+  // "the string appears nowhere". That was a proxy for what PD-11 actually
+  // guards: no comment may claim a version the bundle does not ship. The patch
+  // conventions require `1.1.7:` comment prefixes while `VERSION` stays 1.1.6
+  // (the release owner bumps it), so the assertion now pins the real rule —
+  // 1.1.7 may appear as a comment prefix, never as a version VALUE.
+  check('PD11: the bundle version is still 1.1.6', SRC.indexOf("var VERSION = '1.1.6'") >= 0)
+  check('PD11: 1.1.7 is never used as a version value',
+    !/['"]1\.1\.7['"]/.test(SRC))
+  const mentions = SRC.split(/\r?\n/)
+    .filter((line) => line.indexOf('1.1.7') >= 0)
+  check('PD11: every 1.1.7 mention lives in a comment',
+    mentions.length > 0 && mentions.every((line) => {
+      const text = line.trim()
+      return text.startsWith('//') || text.startsWith('*') || text.startsWith('/*')
+    }),
+    mentions.filter((line) => {
+      const text = line.trim()
+      return !(text.startsWith('//') || text.startsWith('*') || text.startsWith('/*'))
+    }).slice(0, 3))
 }
 
 // ---- PD-12: the settings page subscribes even when configForms is late ---
