@@ -68,15 +68,21 @@ async function main() {
   const ctx1 = makeEffectCtx()
   host.register(ctx1)
 
-  check('effect: first apply binds once', ctx1.effectCalls === 1, 'calls=' + ctx1.effectCalls)
+  // 1.1.7: the count is two now — the scheduler and the quit hook each own an
+  // effect, so disposal takes both away. The property this pins is unchanged:
+  // EXACTLY one effect per concern per apply, never a duplicate.
+  check('effect: first apply binds the scheduler and the quit hook once each',
+    ctx1.effectCalls === 2, 'calls=' + ctx1.effectCalls)
   check('effect: first apply is managed', host.state.schedulerEffectBound === true)
+  check('effect: first apply owns the quit hook too', host.state.exitHookCtx === ctx1)
   check('effect: timer is alive', host.state.scheduler.timer !== null)
   check('effect: first ctx owns the timer', host.state.schedulerCtx === ctx1)
 
   const ctx2 = makeEffectCtx()
   host.register(ctx2)
-  check('effect: re-apply binds the new ctx', ctx2.effectCalls === 1, 'calls=' + ctx2.effectCalls)
+  check('effect: re-apply binds the new ctx', ctx2.effectCalls === 2, 'calls=' + ctx2.effectCalls)
   check('effect: new ctx owns the timer', host.state.schedulerCtx === ctx2)
+  check('effect: new ctx owns the quit hook', host.state.exitHookCtx === ctx2)
   check('effect: no duplicate timer', host.state.scheduler.timer !== null)
 
   // Cordis disposes the OLD scope AFTER the new one is up. Its stale cleanup
