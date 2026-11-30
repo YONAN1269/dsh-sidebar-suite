@@ -100,6 +100,7 @@ function makeStatus(keepDeleted, tempCount, opts) {
     // own rows in the host-checks badge instead of hiding in the API row.
     storeQuarantined: extra.storeQuarantined,
     configUnread: extra.configUnread,
+    configIgnored: extra.configIgnored,
   }
 }
 
@@ -171,7 +172,9 @@ function mountDetail(options) {
         return { ok: true, keepDeleted, keepDeletedDays: 7, caps: { entries: 20, bytes: 2048 },
           totalBytes: 0, entries: [] }
       }
-      if (name === 'purge') return { ok: true, removed: 2, zombies: 0, tried: 2, blocked: [], failed: [] }
+      if (name === 'purge') {
+        return opts.purgeBody || { ok: true, removed: 2, zombies: 0, tried: 2, blocked: [], failed: [] }
+      }
       return { ok: true }
     })()
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -325,6 +328,32 @@ async function main() {
     purgeRequests(trashOn).length === 0 &&
     !!buttonWithText(trashOn.render(), '再点一次'))
 
+  // ---- G5e: a purge that cannot record itself says which half failed ----
+  // The route used to answer `ok: true` unconditionally, so a purge that
+  // deleted the directories but could not write the tracking file read as a
+  // clean success while the record still listed those ids. That is neither
+  // "cleanup failed" nor "cleanup worked" — the page has to say which.
+  const halfDone = await ready({
+    keepDeleted: false,
+    purgeBody: {
+      ok: false, storeWriteFailed: true, error: 'store write refused: the tracking file cannot be read',
+      reason: 'manual', at: '2026-01-01T00:00:00.000Z', tried: 2, removed: 2, blocked: [], failed: [],
+    },
+  })
+  const halfTree = halfDone.render()
+  const halfClick = purgeButton(halfTree)
+  if (halfClick) halfClick.props.onClick()
+  await settle(); await settle()
+  const halfArmed = buttonWithText(halfDone.render(), '再点一次')
+  if (halfArmed) halfArmed.props.onClick()
+  await settle(); await settle()
+  const halfText = textOf(halfDone.render())
+  check('G5e: a purge whose record write failed is not reported as success',
+    purgeRequests(halfDone).length === 1 && halfText.indexOf('未记账') >= 0,
+    halfText.slice(0, 320))
+  check('G5e: it is not reported as a plain failure either — the sessions are gone',
+    halfText.indexOf('清理失败') < 0, halfText.slice(0, 320))
+
   // ---- G5d: source contract -------------------------------------------
   const purgeAt = SRC.indexOf('function purgeNow()')
   const purgeBody = purgeAt >= 0 ? SRC.slice(purgeAt, SRC.indexOf('// ---- local trash (0.8.0)', purgeAt)) : ''
@@ -370,6 +399,33 @@ async function main() {
     warnText.indexOf('本轮不会清理') >= 0, warnText.slice(0, 400))
   check('W3: both warnings carry the host\'s own reason',
     warnText.indexOf('EACCES') >= 0 && warnText.indexOf('EISDIR') >= 0, warnText.slice(0, 400))
+
+  // ---- W4. the third reason: switch lines the host could not read -------
+  // `configIgnored` has been computed since the three-way parser landed and was
+  // never rendered anywhere (grep found zero readers in the bundle), so a
+  // half-written `DELETE_ON_EXIT=of` silently kept the safer value while looking
+  // like a switch that "did not take".
+  const ignoredValues = ['DELETE_ON_EXIT=of', 'SCHEDULE_DELETE missing, deletion not authorised']
+  const ignoredView = await ready({ keepDeleted: true, configIgnored: ignoredValues })
+  const ignoredExpander = findAll(ignoredView.render(),
+    (n) => !!(n.props && n.props['data-dsbs-health'] !== undefined))[0]
+  if (ignoredExpander && typeof ignoredExpander.props.onClick === 'function') ignoredExpander.props.onClick()
+  const ignoredText = textOf(ignoredView.render())
+  check('W4: switch lines the host could not read are shown on the detail page',
+    ignoredText.indexOf('DELETE_ON_EXIT=of') >= 0, ignoredText.slice(0, 420))
+  check('W4: the missing-line reason reaches the page too',
+    ignoredText.indexOf('SCHEDULE_DELETE') >= 0, ignoredText.slice(0, 420))
+  check('W4: the row explains that the safer value was kept',
+    ignoredText.indexOf('更保守') >= 0, ignoredText.slice(0, 420))
+  check('W4: it is a fallback row, not a failure — the runtime is safe',
+    (function () {
+      const badge = findAll(ignoredView.render(),
+        (n) => !!(n.props && n.props['data-dsbs-health-state'] !== undefined))[0]
+      return !!badge && badge.props['data-dsbs-health-state'] !== 'fail'
+    })())
+  check('W4 source: readHealth builds the row from status().configIgnored',
+    /health\.configIgnored/.test(SRC) && /ignoredSwitches/.test(SRC) &&
+    /key: 'configIgnored'/.test(SRC))
 
   // ---- T. tidy-ups shipped in the same commit -------------------------
   check('T1: the openSessionFolder call has a watchdog like every other tempCall',

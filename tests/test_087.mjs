@@ -268,6 +268,47 @@ try {
     Array.isArray(quitReport.kept) && quitReport.kept.length === 2,
     JSON.stringify(quitReport))
 
+  // ---- G2e: a manual purge that cannot record itself is not "ok" --------
+  // The route answered `{ ok: true, ...report }` unconditionally, so a purge
+  // that deleted every directory and then failed to write the tracking file
+  // read as a clean success: the page said "Moved to Recently deleted: 2" while
+  // the store still listed those ids. Half of it worked; the answer has to say
+  // which half.
+  fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=off\nKEEP_DELETED=off\n', 'utf8')
+  const purgeId = 'session-purge-manual'
+  const purgeDir = makeSession(purgeId, 'ws-purge')
+  fs.writeFileSync(STORE, JSON.stringify({ version: 1, sessions: [purgeId] }, null, 2), 'utf8')
+  const purgeBoot = await boot('purge-route')
+  check('G2e setup: the session is tracked', purgeBoot.host.state.tracked.includes(purgeId),
+    JSON.stringify(purgeBoot.host.state.tracked))
+  // The record file becomes unwritable mid-run: something that cannot be read
+  // AND cannot be renamed over.
+  fs.rmSync(STORE)
+  fs.mkdirSync(STORE)
+  const purgeResponse = await (await purgeBoot.routes.get('/api/dsh-temp-session.purge')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.purge', { method: 'POST' }))).json()
+  check('G2e: a purge that could not record itself does not answer ok:true',
+    !!purgeResponse && purgeResponse.ok === false, JSON.stringify(purgeResponse && purgeResponse.ok))
+  check('G2e: the answer names the record write as the failure',
+    !!purgeResponse && purgeResponse.storeWriteFailed === true &&
+    typeof purgeResponse.error === 'string' && purgeResponse.error.length > 0,
+    JSON.stringify({ flag: purgeResponse && purgeResponse.storeWriteFailed, error: purgeResponse && purgeResponse.error }))
+  check('G2e: the sessions really were removed, so this is a half-success',
+    fs.existsSync(purgeDir) === false, JSON.stringify(fs.existsSync(purgeDir)))
+  fs.rmdirSync(STORE)
+
+  // ...and the ordinary path still reports plain success.
+  fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=off\nKEEP_DELETED=off\n', 'utf8')
+  const happyId = 'session-purge-ok'
+  makeSession(happyId, 'ws-purge-ok')
+  fs.writeFileSync(STORE, JSON.stringify({ version: 1, sessions: [happyId] }, null, 2), 'utf8')
+  const happyBoot = await boot('purge-ok')
+  const happyResponse = await (await happyBoot.routes.get('/api/dsh-temp-session.purge')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.purge', { method: 'POST' }))).json()
+  check('G2e: a normal manual purge still reports success',
+    !!happyResponse && happyResponse.ok === true && happyResponse.removed >= 1,
+    JSON.stringify({ ok: happyResponse && happyResponse.ok, removed: happyResponse && happyResponse.removed }))
+
   // ---- G2c: source contract — no write without a safe destination --------
   // A refused quarantine cannot be produced portably at runtime (the rename
   // either succeeds or the whole data directory is unwritable, which fails the
