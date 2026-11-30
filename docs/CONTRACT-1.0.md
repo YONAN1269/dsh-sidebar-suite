@@ -78,7 +78,7 @@ In 1.x we may **add** methods or **add** fields to return values, but never remo
 | `.probe` | GET | 自检 |
 | `.paths` | GET | 展示用路径 |
 | `.config` | GET / POST | 读写配置（POST 请求体上限 16KB，超限返回 413） |
-| `.track` | POST | 登记一个临时会话 |
+| `.track` | POST | 登记一个临时会话（1.1.6 起只接受 10 分钟内新建的会话，更早的 id 返回 400 `session is not a new temporary session`；没有目录的 phantom id 与已登记的 id 仍放行） |
 | `.untrack` | POST | 取消登记 |
 | `.keep-all` | POST | 全部转正（1.1.5 起客户端两步确认：首击进入准备态、5 秒内二次点击才发起；路由与响应形状不变） |
 | `.remove` | POST | 删除一个 |
