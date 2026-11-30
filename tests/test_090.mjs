@@ -242,6 +242,130 @@ try {
     f.host.state.config.maxKept === 44, JSON.stringify(f.host.state.config.maxKept))
   fs.rmdirSync(CONFIG)
 
+  // ---- G4h: a whole missing line never authorises the boot purge -------
+  // The 1.1.7 tri-state parser only covered a value that was cut IN HALF
+  // (`of`, `o`). A truncated file loses whole LINES far more easily: the line
+  // simply is not there, `kv` has no entry, and `next` — initialised from
+  // DEFAULT_CONFIG — kept `deleteOnExit: true`. That read SUCCEEDED, so the
+  // boot-purge gate ("a config this process read, whose value is on") was
+  // satisfied and every tracked session went. Replaying the file's cut points
+  // byte by byte, 65 of 119 truncations read the switch as on; only the ones
+  // landing inside the value were caught by 1.1.7's earlier half of the fix.
+  //
+  // A switch the file does not spell out now means "do not delete", and the
+  // reason is reported. Checked the way the defect actually hurts: a tracked
+  // session is sitting on disk, the config is short, and the session must
+  // survive the boot.
+  const FULL_CONFIG = [
+    '# 临时会话设置 · 测试夹具（完整文件）',
+    '# Temporary session settings (fixture, complete file)',
+    'SHOW_TEMP_BUTTON=on',
+    'TEMP_IN_CHAT_MODE=hide',
+    'DELETE_ON_EXIT=off',
+    'SCHEDULE_DELETE=off',
+    'SCHEDULE_TIME=03:00',
+    'MAX_KEPT=20',
+    'KEEP_DELETED=on',
+    'KEEP_DELETED_DAYS=7',
+    '',
+  ].join('\n')
+  const G4H_ID = 'session-g4h-keep'
+  const g4hDir = path.join(HOME, 'sessions', 'ws-g4h', G4H_ID)
+  // Re-armed before every boot: a point that does purge must not make the next
+  // point look innocent by having nothing left to delete.
+  function armBootPurge() {
+    fs.rmSync(g4hDir, { recursive: true, force: true })
+    fs.mkdirSync(g4hDir, { recursive: true })
+    fs.writeFileSync(path.join(g4hDir, 'chat.json'), '{"id":"' + G4H_ID + '"}', 'utf8')
+    fs.writeFileSync(STORE, JSON.stringify({ version: 1, sessions: [G4H_ID] }, null, 2), 'utf8')
+  }
+
+  const cutLines = FULL_CONFIG.split('\n')
+  const lineCutFailures = []
+  const reasonFailures = []
+  for (let keep = 1; keep <= 9; keep += 1) {
+    armBootPurge()
+    writeConfig(cutLines.slice(0, keep).join('\n'))
+    const point = await boot('cut-' + keep)
+    const value = point.host.state.config.deleteOnExit
+    if (value !== false) lineCutFailures.push('keep=' + keep + ' lines -> deleteOnExit=' + String(value))
+    if (fs.existsSync(g4hDir) === false) lineCutFailures.push('keep=' + keep + ' lines -> session deleted')
+    // `keep <= 4` drops the DELETE_ON_EXIT line entirely (it is line 5): the
+    // damaged file must say so instead of silently disarming the feature.
+    if (keep <= 4) {
+      const reason = (point.status.configIgnored || []).join(' | ')
+      if (reason.indexOf('DELETE_ON_EXIT') < 0) reasonFailures.push('keep=' + keep + ' -> ' + (reason || '(none)'))
+    }
+  }
+  check('G4h config: a missing DELETE_ON_EXIT line never authorises the boot purge',
+    lineCutFailures.length === 0, JSON.stringify(lineCutFailures))
+  check('G4h: the missing line is reported, so deletion staying off is not silent',
+    reasonFailures.length === 0, JSON.stringify(reasonFailures))
+
+  // The same file cut in the middle of that line — a torn write, not a hand
+  // edit. Neither `DELETE_ON_EXIT=` nor `=o` / `=of` may re-arm deletion.
+  const valueStart = FULL_CONFIG.indexOf('DELETE_ON_EXIT=') + 'DELETE_ON_EXIT='.length
+  const tornFailures = []
+  for (const delta of [0, 1, 2]) {
+    armBootPurge()
+    writeConfig(FULL_CONFIG.slice(0, valueStart + delta))
+    const point = await boot('midline-' + delta)
+    const value = point.host.state.config.deleteOnExit
+    if (value !== false) tornFailures.push('cut+' + delta + ' -> deleteOnExit=' + String(value))
+    if (fs.existsSync(g4hDir) === false) tornFailures.push('cut+' + delta + ' -> session deleted')
+  }
+  check('G4h: a value cut in half inside that line does not either',
+    tornFailures.length === 0, JSON.stringify(tornFailures))
+
+  // ---- G4i: the normal path and the first run both still delete ---------
+  armBootPurge()
+  writeConfig(FULL_CONFIG.replace('DELETE_ON_EXIT=off', 'DELETE_ON_EXIT=on'))
+  const onBoot = await boot('explicit-on')
+  check('G4i config: a complete file with DELETE_ON_EXIT=on still authorises the boot purge',
+    onBoot.host.state.config.deleteOnExit === true && onBoot.status.deleteOnExit === true,
+    JSON.stringify({ internal: onBoot.host.state.config.deleteOnExit, reported: onBoot.status.deleteOnExit }))
+  check('G4i: the tracked session really is gone, so the strict rule did not disarm the purge',
+    fs.existsSync(g4hDir) === false,
+    JSON.stringify(fs.existsSync(path.join(HOME, 'sessions', 'ws-g4h'))))
+  check('G4i: a complete file reports nothing as missing',
+    onBoot.status.configIgnored === undefined, JSON.stringify(onBoot.status.configIgnored))
+
+  // A genuine first run has no file at all: ensureConfigFile() seeds the
+  // packaged template, and that template spells out all 11 keys — which is
+  // exactly why the strict "missing line" rule must not touch a fresh install.
+  armBootPurge()
+  fs.rmSync(CONFIG, { force: true })
+  const firstRun = await boot('first-run')
+  const seededText = fs.readFileSync(CONFIG, 'utf8')
+  check('G4i first run: the seeded file carries all 11 keys',
+    allKeys.every((key) => new RegExp('^' + key + '=', 'm').test(seededText)),
+    allKeys.filter((key) => !new RegExp('^' + key + '=', 'm').test(seededText)))
+  check('G4i first run: a fresh install still cleans up at startup',
+    firstRun.host.state.config.deleteOnExit === true && fs.existsSync(g4hDir) === false,
+    JSON.stringify({ deleteOnExit: firstRun.host.state.config.deleteOnExit, alivedir: fs.existsSync(g4hDir) }))
+  check('G4i first run: nothing is reported as a missing switch',
+    firstRun.status.configIgnored === undefined, JSON.stringify(firstRun.status.configIgnored))
+
+  // ---- G4j: a file with no keys at all is damage, not a first run -------
+  // A half-written file (or one the user emptied) leaves comments and blank
+  // lines behind. That is not "there is no config", so the defaults — whose
+  // deleteOnExit is on — must not stand in for the missing answer.
+  armBootPurge()
+  writeConfig('# 这个文件被清空了\n\n; nothing but notes\n')
+  const commentOnly = await boot('comment-only')
+  check('G4j config: a comment-only file switches both deletion paths off',
+    commentOnly.host.state.config.deleteOnExit === false &&
+    commentOnly.host.state.config.scheduleDelete === false,
+    JSON.stringify({
+      deleteOnExit: commentOnly.host.state.config.deleteOnExit,
+      scheduleDelete: commentOnly.host.state.config.scheduleDelete,
+    }))
+  check('G4j: both missing keys are reported',
+    (commentOnly.status.configIgnored || []).length >= 2,
+    JSON.stringify(commentOnly.status.configIgnored))
+  check('G4j: the tracked session survives a comment-only config',
+    fs.existsSync(g4hDir) === true, JSON.stringify(fs.existsSync(g4hDir)))
+
   // ---- G4g: source contract — one atomic writer for all three files ----
   const saveBody = (HOST_SRC.split('function saveConfig(patch)')[1] || '').split('function publicConfig')[0]
   check('G4 config write: saveConfig writes through a temp file, like the store and the trash',
