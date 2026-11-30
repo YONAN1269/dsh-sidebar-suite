@@ -330,6 +330,10 @@ try {
   check('G3e: only "read at mount AND unchanged" suspends the hook',
     /if \(exitHookTopState !== 'unknown' && now === exitHookTopState\)/.test(disposerBody),
     disposerBody.slice(0, 240))
+  // This locks the CALL SHAPE, not whether the walk is correct: swapping
+  // topFiberState for one that always returns 'unknown' still passes it. The
+  // walk's correctness is pinned in test_093 (shape matrix) and test_092 (real
+  // lifecycle) — do not delete those two on the strength of this line.
   check('G3e: the mount state is captured in attach, not in the handler',
     /exitHookTopState = hostCtx \? topFiberState\(hostCtx\) : 'unknown'/.test(hookBody) &&
     /if \(exitHookSuspended\) return/.test(hookBody))

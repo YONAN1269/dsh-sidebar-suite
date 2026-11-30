@@ -8,9 +8,10 @@
 //   node scripts/run-tests.mjs --quiet      只输出摘要行与失败套件的详情
 //   node scripts/run-tests.mjs test_064     位置参数按文件名子串过滤（可多个）
 //
-// 说明：各套件自己打印 PASS/FAIL 行，本脚本只统计行首 `PASS `/`FAIL ` 的数量，
-// 不改变既有输出格式。结尾另起一行报告 %TEMP% 下 `dsbs-*` 残留目录数量，
-// 只报告、不自动删除。
+// 说明：各套件自己打印 PASS/FAIL/SKIP 行，本脚本只统计行首 `PASS `/`FAIL `/`SKIP `
+// 的数量，不改变既有输出格式。SKIP 单独计数并在总计里单列——一个整支跳过的套件
+// （如 test_092 找不到 cordis）不能被误看成全绿。结尾另起一行报告 %TEMP% 下
+// `dsbs-*` 残留目录数量，只报告、不自动删除。
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -66,8 +67,10 @@ if (listOnly) {
 
 let totalPass = 0
 let totalFail = 0
+let totalSkip = 0
 const failures = []
 const leakedBySuite = []
+const skippedBySuite = []
 const startedAt = Date.now()
 
 for (const name of tests) {
@@ -85,13 +88,19 @@ for (const name of tests) {
   const err = result.stderr || ''
   const pass = countLines(out, 'PASS')
   const fail = countLines(out, 'FAIL')
+  // A suite that skipped (e.g. test_092 with no Cordis) reports `SKIP ` lines
+  // and no PASS/FAIL: without counting them it would look identical to a fully
+  // green suite. Skip is neither a pass nor a failure.
+  const skip = countLines(out, 'SKIP')
   const exitLabel = result.status == null
     ? (result.signal ? 'SIG' + result.signal : '?')
     : String(result.status)
   const ok = result.status === 0 && fail === 0
   totalPass += pass
   totalFail += fail
+  totalSkip += skip
   if (!ok) failures.push({ name, exit: exitLabel, fail, out, err })
+  if (skip > 0) skippedBySuite.push({ name, skip })
 
   const afterSuite = snapshotDsbsDirs()
   const leaked = [...afterSuite].filter((n) => !beforeSuite.has(n))
@@ -101,14 +110,20 @@ for (const name of tests) {
     if (out) process.stdout.write(out)
     if (err) process.stderr.write(err)
   }
-  console.log(`[${ok ? 'PASS' : 'FAIL'}] ${name}  pass=${pass} fail=${fail} exit=${exitLabel} ${elapsed}ms leaked=${leaked.length}`)
+  console.log(`[${ok ? 'PASS' : 'FAIL'}] ${name}  pass=${pass} fail=${fail} skips=${skip} exit=${exitLabel} ${elapsed}ms leaked=${leaked.length}`)
 }
 
 const afterRun = snapshotDsbsDirs()
 const newDuringRun = [...afterRun].filter((n) => !beforeRun.has(n))
 
 console.log('')
-console.log(`Total: ${tests.length} suites, ${totalPass} passed, ${totalFail} failed, ${Date.now() - startedAt}ms`)
+console.log(`Total: ${tests.length} suites, ${totalPass} passed, ${totalFail} failed, ${totalSkip} skipped, ${Date.now() - startedAt}ms`)
+if (skippedBySuite.length > 0) {
+  console.log('Skipped suites (some or all cases did not run):')
+  for (const { name, skip } of skippedBySuite) {
+    console.log(`  ${name}  skips=${skip}`)
+  }
+}
 if (leakedBySuite.length > 0) {
   console.log('Leaking suites (dsbs-* dirs left behind after the suite exited):')
   for (const { name, leaked } of leakedBySuite) {
