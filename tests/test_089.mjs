@@ -166,6 +166,9 @@ try {
   const plainMod = await import(HOST + '?v089=plain-' + seq)
   const plainHost = plainMod.createTempSessionHost(plainCtx)
   plainHost.register(plainCtx)
+  // register() fires ensureReady() without awaiting it; let that pass settle so
+  // its store read cannot land after this suite removed its throwaway home.
+  await new Promise((resolve) => setTimeout(resolve, 30))
   check('G3c: an effect-less ctx still installs the quit hook',
     plainHost.state.hooks === true && typeof globalThis[EXIT_KEY] === 'function')
   check('G3c: nothing was registered through a missing effect',
@@ -186,6 +189,12 @@ try {
   try { fs.rmSync(HOME, { recursive: true, force: true }) }
   catch (error) { console.error('CLEANUP_FAIL ' + HOME + ' ' + error.code + ' ' + error.message) }
 }
+
+// Same reason as above, once more at the very end: a pending ensureReady() pass
+// is the only thing that could re-create the home after the cleanup above.
+await new Promise((resolve) => setTimeout(resolve, 30))
+try { fs.rmSync(HOME, { recursive: true, force: true }) }
+catch (error) { console.error('CLEANUP_FAIL ' + HOME + ' ' + error.code + ' ' + error.message) }
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed')
 if (fail > 0) process.exitCode = 1
