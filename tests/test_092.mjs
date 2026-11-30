@@ -169,11 +169,11 @@ if (CASE) {
 } else {
   const { file, tried } = findCordis()
   const cases = [
-    ['quit', 'DELETE'],
-    ['disabled', 'KEEP'],
-    ['disabled-perm', 'KEEP'],
-    ['reloaded', 'DELETE'],
-    ['reenabled', 'DELETE'],
+    ['quit', 'DELETE', true],
+    ['disabled', 'KEEP', false],
+    ['disabled-perm', 'KEEP', false],
+    ['reloaded', 'DELETE', true],
+    ['reenabled', 'DELETE', true],
   ]
   if (!file) {
     // No PASS/FAIL line at all: a suite that never ran must not look like a
@@ -186,7 +186,7 @@ if (CASE) {
     process.exit(0)
   }
 
-  for (const [name, want] of cases) {
+  for (const [name, want, wantRecoverable] of cases) {
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), name], {
       encoding: 'utf8',
       env: { ...process.env, DSH_CORDIS: file },
@@ -194,7 +194,9 @@ if (CASE) {
     })
     const stdout = String(r.stdout || '')
     const line = stdout.split(/\r?\n/).filter((l) => l.indexOf('RESULT ') === 0).pop() || ''
-    const got = line.replace(/^RESULT /, '').split(' ')[0] || '(no result)'
+    const fields = line.replace(/^RESULT /, '').split(' ')
+    const got = fields[0] || '(no result)'
+    const gotRecoverable = (fields[1] || '').replace('recoverable=', '') || '(none)'
     const extra = got === want ? '' : [
       r.status !== 0 ? 'exit=' + r.status : '',
       r.stderr ? 'stderr=' + r.stderr.trim().split('\n')[0].slice(0, 200) : '',
@@ -203,6 +205,14 @@ if (CASE) {
         : '',
     ].filter(Boolean).join(' ')
     check('G4 ' + name + ' -> ' + want, got === want, extra)
+    // The second half of the RESULT line. "A KEEP that quietly moved the bytes
+    // is not a KEEP": KEEP must mean nothing moved (recoverable=false), and
+    // DELETE with KEEP_DELETED=on must leave the bytes in the trash
+    // (recoverable=true). Asserting the two facts separately names what broke.
+    check('G4 ' + name + ' -> ' +
+      (wantRecoverable ? 'bytes went to trash (recoverable=true)' : 'nothing moved (recoverable=false)'),
+      gotRecoverable === String(wantRecoverable),
+      'recoverable=' + gotRecoverable + ' want=' + String(wantRecoverable))
   }
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed')

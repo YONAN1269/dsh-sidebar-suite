@@ -106,7 +106,8 @@ check('host: keep-all on an empty list is an idempotent no-op',
 
 const probe = await call('/api/dsh-temp-session.probe')
 check('host: probe declares native-window mode', probe.mode === 'native-session' && probe.usesNativeWindow === true && probe.createsOwnWindow === false, probe.mode)
-check('host: probe exposes the quit hook', probe.processExitHook === 'installed')
+check('host: probe exposes the quit hook', probe.processExitHook === true)
+check('host: probe reports the quit hook state', probe.processExitHookState === 'installed')
 check('host: probe paths point into DSH home', probe.sessionsRoot === path.join(HOME, 'sessions').replace(/\\/g, '\\'), probe.sessionsRoot)
 
 // Startup pass: a store left over from a previous run must be deleted on boot.

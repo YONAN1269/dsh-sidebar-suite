@@ -244,12 +244,15 @@ try {
     exitListeners().length === 1, JSON.stringify(exitListeners().length))
   check('G3u: the host knows the hook is no longer owned by a live scope',
     u.host.state.hooks === false, String(u.host.state.hooks))
-  // The listener is still on the process (1.1.7 never removes it), it is just
-  // suspended. probe() must say so — "suspended" is the answer to "why did
-  // disabling stop my cleanup?", not "none" (no hook) or "installed" (still live).
-  check('G3u: probe reports a disabled hook as suspended, not none/installed',
-    u.host.probe().processExitHook === 'suspended',
-    String(u.host.probe().processExitHook))
+  // Two separate facts: the listener is STILL on the process (boolean stays
+  // true — a disabled plugin never removes it), but it is stood down, which
+  // the state field explains. `'suspended'` is the answer to "why did my
+  // cleanup stop?", not `'none'` (no hook) or `'installed'` (still live).
+  const g3uProbe = u.host.probe()
+  check('G3u: a disabled hook is still present on the process (processExitHook === true)',
+    g3uProbe.processExitHook === true, String(g3uProbe.processExitHook))
+  check('G3u: a disabled hook reports state "suspended", not none/installed',
+    g3uProbe.processExitHookState === 'suspended', String(g3uProbe.processExitHookState))
   try {
     process.emit('exit', 0)
   } catch (error) {
@@ -307,6 +310,23 @@ try {
     fs.existsSync(fDir) === false,
     'session dir exists=' + fs.existsSync(fDir) +
     ' tracked=' + JSON.stringify(f.host.state.tracked))
+
+  // ---- G3n: no hook on the process at all --------------------------------
+  // A host that never registered has no listener. The boolean must be a real
+  // false (NOT a truthy 'none' string — that would make a hookless process
+  // look armed to any `if (probe.processExitHook)`), and the state says 'none'.
+  {
+    seq += 1
+    const mod = await import(HOST + '?v089=no-hook-' + seq)
+    const ctx = makeLifecycleCtx(new Map(), {})
+    const host = mod.createTempSessionHost(ctx)      // deliberately NOT registered
+    await host.ensureReady()
+    const noHook = host.probe()
+    check('G3n: no hook on the process -> processExitHook === false (a real boolean)',
+      noHook.processExitHook === false, String(noHook.processExitHook))
+    check('G3n: no hook on the process -> processExitHookState "none"',
+      noHook.processExitHookState === 'none', String(noHook.processExitHookState))
+  }
 
   // ---- G3e: source contract -------------------------------------------
   const hookBody = (HOST_SRC.split('const EXIT_HOOK_KEY')[1] || '').split('// daily cleanup scheduler')[0]
