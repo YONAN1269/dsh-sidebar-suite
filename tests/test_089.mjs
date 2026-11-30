@@ -54,6 +54,27 @@ function check(name, ok, extra) {
   else { fail += 1; console.log('FAIL  ' + name + (extra ? '  ->  ' + extra : '')) }
 }
 
+/**
+ * Reflect the module-private topFiberState() out of the source so the audit can
+ * call it directly. It is not exported on purpose (a test-only export would be
+ * a back door into the module); reading the source and rebuilding the function
+ * is the same reflection technique the G3e source contracts already use.
+ */
+function extractTopFiberState() {
+  const marker = 'function topFiberState(ctx) {'
+  const start = HOST_SRC.indexOf(marker)
+  if (start < 0) throw new Error('topFiberState() not found in source')
+  let i = HOST_SRC.indexOf('{', start)
+  let depth = 0
+  for (; i < HOST_SRC.length; i += 1) {
+    if (HOST_SRC[i] === '{') depth += 1
+    else if (HOST_SRC[i] === '}') { depth -= 1; if (depth === 0) { i += 1; break } }
+  }
+  const fnSrc = HOST_SRC.slice(start, i)
+  // eslint-disable-next-line no-new-func -- deliberate: evaluate the shipped body
+  return new Function('return (' + fnSrc + ')')()
+}
+
 const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsbs-089-'))
 process.env.DSH_HOME = HOME
 const DATA_DIR = path.join(HOME, 'dsh-sidebar-suite')
@@ -71,10 +92,18 @@ const TRASH = path.join(DATA_DIR, 'trash')
  */
 function makeLifecycleCtx(routes, options) {
   const opts = options || {}
-  const top = { state: opts.topState === undefined ? 2 : opts.topState, parent: null }
+  const topState = opts.topState === undefined ? 2 : opts.topState
+  // Real Cordis: a fiber's `.parent` is a Context whose `.fiber` is the parent
+  // fiber, and the root fiber's parent chain points back at itself (a
+  // self-cycle). The fake must copy that shape — a fake whose `parent` IS a
+  // fiber let topFiberState() read a Context as a fiber and collapse to
+  // 'unknown', so the disable-vs-quit guard was never actually exercised.
+  const rootFiber = { state: topState, parent: null }
+  rootFiber.parent = { fiber: rootFiber }          // self-cycle at the root
+  const between = { fiber: rootFiber }
   const ctx = {
-    top,
-    fiber: opts.withFiber === false ? undefined : { state: 2, parent: top },
+    top: rootFiber,
+    fiber: opts.withFiber === false ? undefined : { state: 2, parent: between },
     effectCalls: 0,
     disposers: [],
     effect(fn) {
@@ -151,6 +180,20 @@ try {
   // DELETE_ON_EXIT=on is what makes an escape here fatal: the quit hook will
   // really delete, so "the session survives" can only mean the hook stood down.
   fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=on\nSCHEDULE_DELETE=off\nKEEP_DELETED=on\n', 'utf8')
+
+  // ---- G3s: the fake ctx must carry a REAL fiber chain -------------------
+  // If the fake regresses to "parent IS a fiber", topFiberState() reads a
+  // Context as a fiber, collapses to 'unknown', and every guard below silently
+  // stops meaning anything (that is exactly how 1.1.7 shipped broken). Assert
+  // the reflected function actually walks the Context hop: two states in, the
+  // same two states out, never 'unknown'.
+  const topFiberState = extractTopFiberState()
+  const wholeTree = topFiberState(makeLifecycleCtx(new Map(), { topState: 5 }))
+  const targeted = topFiberState(makeLifecycleCtx(new Map(), { topState: 2 }))
+  check('G3s: the fake fiber chain yields the real top state (whole-tree=5)',
+    wholeTree === 5 && wholeTree !== 'unknown', String(wholeTree))
+  check('G3s: the fake fiber chain yields the real top state (targeted=2)',
+    targeted === 2 && targeted !== 'unknown', String(targeted))
 
   // ---- G3t: whole-tree teardown — quitting still purges ------------------
   // The host unloads the root fiber (running every disposer) and only then
