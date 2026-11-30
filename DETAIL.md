@@ -229,7 +229,7 @@ Plain English: right-clicking a temporary row opens a three-item menu. "Keep" si
 - **单条动作**：「保留为正式会话」走既有 `untrack`，「立即删除」走既有 `remove`（进本机回收站），删除沿用回收站的「点两次确认」；两个入口共用 `tempMenuActions()` 单点定义，行为永不分叉。动作后页面的列表、侧栏徽标、宿主会话列表同步刷新。
 - **批量动作（0.8.5）**：「全部保留」调用新增的 `POST /api/dsh-temp-session.keep-all`（第 14 条路由）——**一次 store 写入**代替 N 次逐条 untrack（在 OneDrive 目录上每次原子替换都肉眼可见）；目录不动，保留 ≠ 删除；空列表时按钮退场，重复调用是幂等 no-op。健康自检的必需路由清单同步为 14 条。1.1.5 起「全部保留」改为客户端两步确认：首击只进入 armed 准备态（按钮提示「再点一次确认」），5 秒内第二次点击才发 `keep-all`；超时自动解除，切换到逐行保留 / 删除等其它动作也会解除，确认范围只影响当前这一批。路由与响应形状不变。
 - **页面活性**：详情页以 ids-only 轮询侦测集合变化，变了才重读标题；在侧栏新建/删除临时会话，页面几秒内跟上。
-- **清理信息可见（0.8.5）**：策略区显示「上次清理 · removed+zombies/tried · 原因 @ 时间」与「下次定时清理 · 时间」（字段一直躺在 status 里，此前只进反馈报告）；点「立即清理」后该行立即采纳本次报告，改定时设置后 POST 响应自带新的 scheduler 状态，同样即时。
+- **清理信息可见（0.8.5）**：策略区显示「上次清理 · removed+zombies/tried · 原因 @ 时间」与「下次定时清理 · 时间」（字段一直躺在 status 里，此前只进反馈报告）；点「立即清理」（1.1.7 起两步确认：首击只进入 armed 准备态，5 秒内第二次点击才发 `purge`）后该行立即采纳本次报告，改定时设置后 POST 响应自带新的 scheduler 状态，同样即时。
 - **临时按钮悬停计数（0.8.4）**：「临时」按钮 tooltip 末尾带当前数量（`· N active / N 个临时会话`），来自 status/列表，未知时不追加；保留/创建后随下一帧刷新。
 
 Plain English: the detail page gains an active-temp-session section — titles via the opt-in `?titles=1` list shape (bare ids/count unchanged for the sidebar), keep/delete sharing the row menu's routes, a Keep-all route that promotes everything in one store write, the live count in the Temp button's tooltip, and the policy card finally showing the last cleanup result and the next scheduled run.
