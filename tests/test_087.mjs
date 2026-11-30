@@ -235,6 +235,12 @@ try {
   // classifies the failure — the same route the field report took.
   fs.rmSync(STORE)
   fs.mkdirSync(STORE)
+  // A real directory for the newcomer, exactly like keepA/keepB. The rejected
+  // track must not delete it: "we could not record it" != "delete what is on
+  // disk". This is the half of the known limitation ("a session created while
+  // the store was locked is never cleaned up by this plugin") that was never
+  // asserted — it was only inferred from the code.
+  const newcomerDir = makeSession('session-other-9')
   const newcomer = await d.host.track('session-other-9')
   check('G2d setup: the store is classified as unreadable after the failed track',
     d.host.state.storeUnreadable === true && d.host.state.storeLoadOk === false &&
@@ -275,6 +281,14 @@ try {
     !!quitReport && quitReport.removed === 0 && quitReport.tried === 0 &&
     Array.isArray(quitReport.kept) && quitReport.kept.length === 2,
     JSON.stringify(quitReport))
+  // The other half: refusing to account for the newcomer is not refusing to
+  // DELETE it. A purge that skipped on the unreadable store, or one that never
+  // had the id, must leave the session's bytes alone — a rejected track is a
+  // bookkeeping failure, not a delete order.
+  check('G2d quit path: the session whose track was rejected is not deleted',
+    fs.existsSync(newcomerDir) === true,
+    'newcomer dir exists=' + fs.existsSync(newcomerDir) +
+    ' tracked=' + JSON.stringify(d.host.state.tracked))
 
   // ---- G2e: a manual purge that cannot record itself is not "ok" --------
   // The route answered `{ ok: true, ...report }` unconditionally, so a purge

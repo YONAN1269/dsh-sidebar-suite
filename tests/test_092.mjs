@@ -31,6 +31,13 @@
 //
 // tests/test_093.mjs is the companion that needs no Cordis: it pins the walk's
 // shape assumptions and its termination directly.
+//
+// IN CI THIS SUITE NORMALLY SKIPs. To make it actually run there, set
+// DSH_CORDIS=<host>/resources/app/node_modules/@deepseek-ai/cordis/lib/index.js
+// (or DSH_APP_DIR=<host>/resources/app). KNOWN_DEV_APP_DIRS below is only a
+// local-dev convenience so a dev machine's `npm test` exercises the real gate —
+// it must never become the sole source, and it is existsSync-gated so an absent
+// path is harmless.
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -42,6 +49,13 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\\/g, '/').r
 const HOST = path.join(ROOT, 'lib', 'temp-session-host.mjs')
 const CASE = process.argv[2] || ''
 const require = createRequire(import.meta.url)
+
+// Common install locations of the desktop host's Cordis on a developer machine.
+// These are a FALLBACK, not a dependency: each is only used if the file exists,
+// and CI is expected to supply DSH_CORDIS / DSH_APP_DIR instead (else SKIP).
+const KNOWN_DEV_APP_DIRS = [
+  'D:/program/harness/resources/app',
+]
 
 /** Cordis is the host's, not ours. Find it, or say so. */
 function findCordis() {
@@ -60,10 +74,11 @@ function findCordis() {
     }
   }
   // The desktop host ships Cordis under its app dir, which is usually not on
-  // our module-resolution path. Probe the common roots explicitly.
+  // our module-resolution path. Probe the env override plus the well-known dev
+  // locations explicitly; KNOWN_DEV_APP_DIRS is a fallback, not a requirement.
   const appDirs = []
   if (process.env.DSH_APP_DIR) appDirs.push(process.env.DSH_APP_DIR)
-  appDirs.push('D:/program/harness/resources/app')
+  for (const dir of KNOWN_DEV_APP_DIRS) appDirs.push(dir)
   for (const appDir of appDirs) {
     push(path.join(appDir, 'node_modules', '@deepseek-ai', 'cordis', 'lib', 'index.js'))
     push(path.join(appDir, 'dsh', 'node_modules', '@deepseek-ai', 'cordis', 'lib', 'index.js'))
