@@ -1,0 +1,222 @@
+// dsh-sidebar-suite 1.1.7 — G2: a tracking file we cannot read must never be
+// overwritten.
+//
+// 1.1.6 quarantined an unreadable store by renaming it to a FIXED
+// `<store>.corrupt`, and swallowed a rename failure (`void error`) before going
+// on to `rename(tmp, path)`. Two failures followed from that:
+//
+//   * if the rename refused (a `.corrupt` already on disk as a directory, a
+//     transient lock, a read-only attribute), the store's bytes — the only
+//     record of the sessions it still held — were replaced with no backup at
+//     all, while `track()` reported ok:true;
+//   * the fixed name meant a second failure overwrote the first bundle of
+//     forensic bytes, so even a successful backup could not be kept twice.
+//
+// 1.1.7 splits the two failure modes and stops writing:
+//   * unreadable (a `code`, not a parse error) — abort, touch nothing: the file
+//     on disk may be perfectly good, only unreadable right now;
+//   * corrupt (SyntaxError) — quarantine under a unique
+//     `.corrupt-<pid>-<ms>-<seq>` name, and abort as well when that fails.
+//
+// Everything runs against a throwaway DSH_HOME. No machine-specific paths.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/\\/g, '/').replace(/\/$/, '')
+const HOST = pathToFileURL(path.join(ROOT, 'lib', 'temp-session-host.mjs')).href
+const HOST_SRC = fs.readFileSync(path.join(ROOT, 'lib', 'temp-session-host.mjs'), 'utf8')
+
+let pass = 0
+let fail = 0
+function check(name, ok, extra) {
+  if (ok) { pass += 1; console.log('PASS  ' + name) }
+  else { fail += 1; console.log('FAIL  ' + name + (extra ? '  ->  ' + extra : '')) }
+}
+
+const HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'dsbs-087-'))
+process.env.DSH_HOME = HOME
+const DATA_DIR = path.join(HOME, 'dsh-sidebar-suite')
+const STORE = path.join(DATA_DIR, 'temp-sessions.json')
+const CONFIG = path.join(DATA_DIR, 'temp-session-config.txt')
+
+function makeCtx(routes) {
+  return {
+    get(name) {
+      if (name === 'connection') return { fetch: { register(spec) { routes.set(spec.path, spec) } } }
+      if (name === 'workspaceRegistry') return { archiveSession: async () => true }
+      return null
+    },
+    logger: { debug() {}, warn() {}, info() {}, error() {} },
+  }
+}
+
+let seq = 0
+async function boot(tag, hostOptions) {
+  seq += 1
+  const mod = await import(HOST + '?v087=' + tag + '-' + seq)
+  const routes = new Map()
+  const ctx = makeCtx(routes)
+  const host = mod.createTempSessionHost(ctx, hostOptions)
+  host.register(ctx)
+  await routes.get('/api/dsh-temp-session.status')
+    .fetch(new Request('http://localhost/api/dsh-temp-session.status'))
+  return { host, routes, mod }
+}
+
+/**
+ * Make an existing file's bytes unreadable WITHOUT destroying them, and put it
+ * back afterwards. On Windows a deny ACE (`icacls`) is the only way to keep the
+ * file intact while refusing the open; on POSIX the mode bits do the same job
+ * when the suite runs unprivileged.
+ */
+function setReadDenied(target, deny) {
+  if (process.platform === 'win32') {
+    const user = process.env.USERNAME || ''
+    const args = deny
+      ? [target, '/deny', user + ':(R)']
+      : [target, '/remove:d', user]
+    const result = spawnSync('icacls', args, { encoding: 'utf8' })
+    return result.status === 0
+  }
+  try {
+    fs.chmodSync(target, deny ? 0o000 : 0o644)
+    return true
+  } catch (error) {
+    void error
+    return false
+  }
+}
+
+function readFails() {
+  try {
+    fs.readFileSync(STORE, 'utf8')
+    return false
+  } catch (error) {
+    return !!error && error.code !== 'ENOENT'
+  }
+}
+
+function corruptBackups() {
+  try {
+    return fs.readdirSync(DATA_DIR).filter((name) => name.indexOf('temp-sessions.json.corrupt') === 0)
+  } catch (error) {
+    void error
+    return []
+  }
+}
+
+try {
+  fs.mkdirSync(DATA_DIR, { recursive: true })
+  fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=off\n', 'utf8')
+
+  // ---- G2a: an unreadable store is left exactly where it is --------------
+  // The store holds the only record of two temporary sessions. The read fails;
+  // a save must then refuse instead of replacing it with an empty list.
+  const original = JSON.stringify({ version: 1, sessions: ['session-keep-a', 'session-keep-b'] }, null, 2)
+  fs.writeFileSync(STORE, original, 'utf8')
+  const denied = setReadDenied(STORE, true)
+  check('G2a setup: the deny-read rule was applied', denied === true,
+    'platform=' + process.platform)
+  check('G2a setup: the store is genuinely unreadable and still on disk', readFails() === true,
+    'readFails=' + readFails())
+  const a = await boot('unreadable')
+  check('G2a setup: loadStore reported the failure instead of "no file"',
+    a.host.state.storeLoadOk === false &&
+    a.host.state.storeUnreadable === true &&
+    a.host.state.storeCorrupt === false,
+    JSON.stringify({
+      storeLoadOk: a.host.state.storeLoadOk,
+      storeUnreadable: a.host.state.storeUnreadable,
+      storeCorrupt: a.host.state.storeCorrupt,
+    }))
+  const trackWhileUnreadable = await a.host.track('session-newcomer')
+  check('G2 store guard: a torn tracking file does not cost the ids it still held',
+    trackWhileUnreadable && trackWhileUnreadable.ok === false,
+    JSON.stringify(trackWhileUnreadable))
+  check('G2a: the unusable read is refused rather than papered over',
+    !!(trackWhileUnreadable && typeof trackWhileUnreadable.error === 'string' &&
+      trackWhileUnreadable.error.length > 0),
+    JSON.stringify(trackWhileUnreadable))
+  setReadDenied(STORE, false)
+  check('G2a: the original store bytes are untouched',
+    fs.readFileSync(STORE, 'utf8') === original,
+    JSON.stringify(fs.readFileSync(STORE, 'utf8').slice(0, 120)))
+  const afterA = JSON.parse(fs.readFileSync(STORE, 'utf8'))
+  check('G2a: both ids the file still held are still in it',
+    afterA.sessions.includes('session-keep-a') && afterA.sessions.includes('session-keep-b'),
+    JSON.stringify(afterA))
+  check('G2a: no quarantine was invented for an unreadable file',
+    corruptBackups().length === 0, JSON.stringify(corruptBackups()))
+  const statusA = await (await a.routes.get('/api/dsh-temp-session.status').fetch(
+    new Request('http://localhost/api/dsh-temp-session.status'))).json()
+  check('G2a: the detail page can see the store is quarantined',
+    typeof statusA.storeQuarantined === 'string' && statusA.storeQuarantined.length > 0,
+    JSON.stringify(statusA.storeQuarantined))
+
+  // ---- G2b: a corrupt store is quarantined under a unique name -----------
+  // A torn write (crash mid-save) leaves half a JSON document. Its bytes are
+  // the only record of those ids, so each failure must keep its own bundle:
+  // a fixed `.corrupt` name let the second failure overwrite the first.
+  fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=off\n', 'utf8')
+  const tornOne = '{"version":1,"sessions":["session-torn-one","session-torn-two"'
+  fs.writeFileSync(STORE, tornOne, 'utf8')
+  const b = await boot('torn-1')
+  check('G2b setup: a torn document is classified as corrupt, not unreadable',
+    b.host.state.storeCorrupt === true && b.host.state.storeUnreadable === false,
+    JSON.stringify({ corrupt: b.host.state.storeCorrupt, unreadable: b.host.state.storeUnreadable }))
+  await b.host.track('session-after-torn-1')
+  const firstBackups = corruptBackups()
+  check('G2b: the torn bytes are preserved in a quarantine file', firstBackups.length === 1,
+    JSON.stringify(firstBackups))
+  check('G2b: the quarantine name carries the pid and a timestamp',
+    /\.corrupt-\d+-\d+/.test(firstBackups[0] || ''), JSON.stringify(firstBackups))
+  const firstBytes = firstBackups.length === 1
+    ? fs.readFileSync(path.join(DATA_DIR, firstBackups[0]), 'utf8')
+    : ''
+  check('G2b: the quarantined bytes are the torn document itself', firstBytes === tornOne,
+    JSON.stringify(firstBytes))
+
+  const tornTwo = '{"version":1,"sessions":["session-torn-three"'
+  fs.writeFileSync(STORE, tornTwo, 'utf8')
+  // A second, independent failure. Same pid, very likely the same millisecond:
+  // the name must still not collide with the first bundle.
+  const c = await boot('torn-2')
+  await c.host.track('session-after-torn-2')
+  const bothBackups = corruptBackups()
+  check('G2b: two failures do not overwrite each other', bothBackups.length === 2,
+    JSON.stringify(bothBackups))
+  const surviving = bothBackups.map((name) => fs.readFileSync(path.join(DATA_DIR, name), 'utf8')).sort()
+  check('G2b: both torn documents are still readable afterwards',
+    surviving.includes(tornOne) && surviving.includes(tornTwo),
+    JSON.stringify(surviving))
+
+  // ---- G2c: source contract — no write without a safe destination --------
+  // A refused quarantine cannot be produced portably at runtime (the rename
+  // either succeeds or the whole data directory is unwritable, which fails the
+  // write anyway). So the contract is pinned in the source: the branch that
+  // could not move the old bytes aside must return false BEFORE the temp file
+  // is written, and the swallow-and-continue of 1.1.6 must be gone.
+  const saveBody = (HOST_SRC.split('async function saveStoreNow()')[1] || '').split('async function')[0]
+  check('G2c: a failed quarantine aborts the write instead of overwriting',
+    /if \(!quarantined\)\s*\{?\s*return false/.test(saveBody),
+    'saveStoreNow has no abort-after-failed-quarantine branch')
+  check('G2c: an unreadable store is refused before the temp file is written',
+    /if \(state\.storeUnreadable\) \{[\s\S]{0,400}?return false/.test(saveBody),
+    'saveStoreNow does not refuse an unreadable store')
+  check('G2c: the fixed-name quarantine is gone, the failure is no longer swallowed',
+    !saveBody.includes('`${path}.corrupt`') &&
+    !/await rename\(path, `${path}\.corrupt`\)\s*\}\s*catch \(error\) \{\s*void error/.test(saveBody))
+} catch (error) {
+  check('test harness did not throw', false, (error && error.stack) || String(error))
+} finally {
+  process.removeAllListeners('exit')
+  try { setReadDenied(STORE, false) } catch (error) { void error }
+  try { fs.rmSync(HOME, { recursive: true, force: true }) }
+  catch (error) { console.error('CLEANUP_FAIL ' + HOME + ' ' + error.code + ' ' + error.message) }
+}
+
+console.log('\n' + pass + ' passed, ' + fail + ' failed')
+if (fail > 0) process.exitCode = 1

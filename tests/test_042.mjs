@@ -85,14 +85,26 @@ try {
 
   // ---- #1c: a corrupt store is reported, not silently treated as empty --
   check('source: loadStore keeps tracked on a non-ENOENT read error',
-    /store read failed:[\s\S]{0,300}?state\.storeReadError[\s\S]{0,80}?return/.test(HOST_SRC))
+    // 1.1.7: the return is now a few lines further down — the read failure is
+    // classified (corrupt vs unreadable) before it returns, because the two
+    // answers need opposite treatment in saveStoreNow(). The contract this
+    // pins is unchanged: keep the last known-good list, surface the reason,
+    // return without touching `tracked`.
+    /store read failed:[\s\S]{0,300}?state\.storeReadError[\s\S]{0,320}?return/.test(HOST_SRC))
   check('source: saveStore writes a per-write temp file then renames it',
     HOST_SRC.includes('${path}.${process.pid}.${storeWriteSeq}.tmp') &&
     /await rename\(tmp, path\)/.test(HOST_SRC))
   check('source: a failing write cleans up its temp file',
     HOST_SRC.includes('await rm(tmp, { force: true })'))
-  check('source: an unreadable store is kept as .corrupt before overwrite',
-    HOST_SRC.includes("`${path}.corrupt`"))
+  // 1.1.7: this used to pin the exact literal `\`${path}.corrupt\``. That name
+  // was the defect (a second failure overwrote the first bundle of forensic
+  // bytes) and a fixed name cannot express "each failure keeps its own copy",
+  // so the assertion now pins the behaviour instead of the spelling: the
+  // quarantine destination must be unique per attempt (pid + timestamp), and
+  // the fixed name must be gone.
+  check('source: an unreadable store is parked under a unique name before overwrite',
+    /\.corrupt-\$\{process\.pid\}-\$\{Date\.now\(\)\}/.test(HOST_SRC) &&
+    !HOST_SRC.includes('`${path}.corrupt`'))
   check('source: the atomic exit write does not truncate the target',
     /const tmp = `\$\{path\}\.\$\{process\.pid\}\.exit\.tmp`[\s\S]{0,200}?renameSync\(tmp, path\)/.test(HOST_SRC))
   check('source: rollback trusts the file only when the read succeeded',
