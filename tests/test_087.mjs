@@ -22,6 +22,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -108,6 +109,19 @@ function corruptBackups() {
   }
 }
 
+/** Byte-exact fingerprint, so "the file did not change" cannot be argued with. */
+function sha256(target) {
+  return createHash('sha256').update(fs.readFileSync(target)).digest('hex')
+}
+
+/** `<home>/sessions/<workspace>/<sessionId>/` — the layout the purge walks. */
+function makeSession(sessionId, workspace) {
+  const dir = path.join(HOME, 'sessions', workspace || 'ws-alpha', sessionId)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'chat.json'), '{"id":"' + sessionId + '"}', 'utf8')
+  return dir
+}
+
 try {
   fs.mkdirSync(DATA_DIR, { recursive: true })
   fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=off\n', 'utf8')
@@ -192,6 +206,67 @@ try {
   check('G2b: both torn documents are still readable afterwards',
     surviving.includes(tornOne) && surviving.includes(tornTwo),
     JSON.stringify(surviving))
+
+  // ---- G2d: the quit path must not act on records it could not read -----
+  // QA A6: `track()` was guarded, the store write was guarded, the boot purge
+  // was guarded — but the EXIT path was not. `purgeSync()` read `state.tracked`
+  // and deleted every directory in it, then rewrote the very store it was
+  // forbidden to touch. `state.tracked` is only as good as its last load: when
+  // the file breaks mid-session the list is a memory of the past, and the ids
+  // still on disk are exactly the ones that never made it into it. Those
+  // sessions then become unreachable — never cleaned up again.
+  //
+  // 1.1.7 makes the exit path follow the same rule as its three siblings: when
+  // the tracking file is unreadable or corrupt, skip the whole pass — no
+  // directory, no trash prune, no write — and say so in `lastPurge`.
+  fs.writeFileSync(CONFIG, 'DELETE_ON_EXIT=off\nKEEP_DELETED=off\n', 'utf8')
+  const keepA = makeSession('session-keep-a')
+  const keepB = makeSession('session-keep-b')
+  const healthyStore = JSON.stringify({ version: 1, sessions: ['session-keep-a', 'session-keep-b'] }, null, 2)
+  fs.writeFileSync(STORE, healthyStore, 'utf8')
+  const d = await boot('quit-unreadable')
+  check('G2d setup: the two tracked sessions are loaded while the file is fine',
+    d.host.state.tracked.length === 2 && d.host.state.storeUnreadable === false,
+    JSON.stringify(d.host.state.tracked))
+
+  // The file breaks mid-session: it is now something that cannot be read OR
+  // written (a half-mounted OneDrive placeholder behaves the same way). The
+  // failed write makes track() roll back through loadStore(), which is what
+  // classifies the failure — the same route the field report took.
+  fs.rmSync(STORE)
+  fs.mkdirSync(STORE)
+  const newcomer = await d.host.track('session-other-9')
+  check('G2d setup: the store is classified as unreadable after the failed track',
+    d.host.state.storeUnreadable === true && d.host.state.storeLoadOk === false &&
+    newcomer.ok === false,
+    JSON.stringify({
+      unreadable: d.host.state.storeUnreadable,
+      loadOk: d.host.state.storeLoadOk,
+      track: newcomer,
+    }))
+
+  // ... and the lock clears a second later, exactly as these things do. The
+  // bytes on disk are again a normal readable file — while this process still
+  // holds a list it could not verify and a flag saying so.
+  fs.rmdirSync(STORE)
+  fs.writeFileSync(STORE, healthyStore, 'utf8')
+  const hashBefore = sha256(STORE)
+  const quitReport = d.host.purgeSync('process-exit', { keepDeleted: false, keepDeletedDays: 7 })
+  const quitLastPurge = d.host.state.lastPurge
+  check('G2d quit path: sessions whose records could not be read are not deleted',
+    fs.existsSync(keepA) && fs.existsSync(keepB),
+    JSON.stringify({ a: fs.existsSync(keepA), b: fs.existsSync(keepB) }))
+  check('G2d quit path: the tracking file is not rewritten by a refused purge',
+    sha256(STORE) === hashBefore,
+    JSON.stringify({ same: sha256(STORE) === hashBefore }))
+  check('G2d quit path: the skip names the real reason',
+    /unreadable/.test(String(quitReport && quitReport.skipped)) &&
+    /unreadable/.test(String(quitLastPurge && quitLastPurge.skipped)),
+    JSON.stringify({ report: quitReport && quitReport.skipped, lastPurge: quitLastPurge && quitLastPurge.skipped }))
+  check('G2d quit path: a skipped pass reports that nothing was removed',
+    !!quitReport && quitReport.removed === 0 && quitReport.tried === 0 &&
+    Array.isArray(quitReport.kept) && quitReport.kept.length === 2,
+    JSON.stringify(quitReport))
 
   // ---- G2c: source contract — no write without a safe destination --------
   // A refused quarantine cannot be produced portably at runtime (the rename
