@@ -3,6 +3,10 @@
 > **中文**：**这是一款专门针对改进 DSH 左侧栏体验的插件。** 左侧栏里「扩展」和「工作区」永远在抢同一块高度；装了几个插件之后，找一个入口要滚半天；项目一多，扩展就被挤没。它只解决这一处，但要把它做到**既强实用、又好看**：标签页 / 浮层 / 官方默认三种布局一键切换、**默认布局就在本页最上方**、会话列表默认全部展开、临时会话默认在退出 DSH 时删除（每天定时清理默认关，可在本页开启）；界面全程沿用宿主原生配色、圆角与间距，不另起一套皮肤。
 >
 > **English**: **This is a plugin dedicated to improving the DSH sidebar experience.** The panels group and the workspaces group fight for the same vertical space; once you install a few plugins, finding anything means scrolling; add more projects and the panels vanish entirely. It fixes only that one surface, but fixes it properly — **seriously practical and native-looking**: three layouts in one click, the **startup-default picker at the very top of this page**, an always-expanded session list, temp sessions deleted when DSH quits by default (daily cleanup off unless enabled), and a UI built entirely from the host's own colours, radii and spacing instead of a custom skin.
+>
+> **宿主要求 / Host requirement**：**仅兼容 DSH 0.3.x**（`engines.dsh = ">=0.3.0-0 <0.4.0-0"`）。0.2.x 请用插件 1.1.9；0.4 及以后需等新版本。 / **DSH 0.3.x only** (`engines.dsh = ">=0.3.0-0 <0.4.0-0"`); 0.2.x stays on 1.1.9 and 0.4+ needs a newer release.
+>
+> **当前版本 / Current**：**2.0.1** — 修复 Windows 标题栏下「收起侧边栏」再展开后，`对话 / Chat / API` 页签条跑到品牌左边、品牌失去紧凑缩放的问题；页签条现在始终锚定在品牌右侧。 / **2.0.1** fixes the Agent / Chat / API pill jumping to the left of the brand after collapsing and re-expanding the sidebar; the pill now stays right of the wordmark and the brand keeps its compact zoom.
 
 ---
 
@@ -30,6 +34,7 @@ Each card draws a small diagram of its layout, and the selected one is marked as
 - **窗口被盖住能拉回来 / Bring the window back（1.1.3，Windows；1.1.5 加自测）** — 详情页「窗口」开关打开后，DSH 启动完成时会把被其他全屏应用盖住的主窗口恢复并置前一次；默认关闭，仅 Windows，运行中不反复抢焦点。1.1.5 旁边加「立即试一次」，当场显示成功 / 失败 / 系统不支持，不用重启验证。The opt-in Window switch restores and foregrounds the main window once after launch when another app covers it; off by default, Windows only, and it never steals focus repeatedly while running. Since 1.1.5 a Test now button reports success, failure or unsupported immediately, without a restart.
 - **会话收藏 / Session favorites（1.1.5）** — 会话行悬浮多一颗星，右键菜单多「收藏会话」；收藏后标题前显示金色 ★，列表顶部出现可折叠的「收藏夹」分组（数量、最近更新排序、归档会话不显示、当前打开的收藏高亮、超过 8 条自动出现标题搜索），行高/字号/缩进对齐宿主会话行；状态存本机 profile，重启和双窗口都保留。装了 `@michengai/dsh-archive-manager` 时优先共用它的收藏集合，并隐藏自己那颗星，避免双星。Favorited rows get a gold star before the title and a collapsible 收藏夹 group above the workspace list, matching the host row rhythm, marking the open favorite and offering a title filter past eight items; state is per profile and shared across windows. When archive-manager is present its favourite set is reused and its star wins so titles never show two stars.
 - **版本一眼可见 / Update check（1.1.5）** — 详情页标题旁显示当前版本和 npm 最新版本；有新版本时给一个「复制更新命令」按钮。只查版本号，不上传本机信息，结果缓存 10 分钟。The settings header shows current and latest npm versions; a newer version offers a one-line install command to copy. It sends no local data and caches the lookup for ten minutes.
+- **收起再展开不跑位 / Pills stay put（2.0.1）** — Windows 标题栏下点「收起侧边栏」再展开，`对话 / Chat / API` 仍贴在品牌右侧，不会跑到左边压住字标，品牌也保持紧凑缩放。Collapsing and re-expanding the sidebar keeps the page pills on the right of the wordmark; the brand stays compact and the pills never cover it.
 - **会话与默认分离 / Session ≠ default** — 侧栏上临时换布局只影响本次会话，不写盘；只有详情页的设置会改默认值。Switching from the sidebar bar is session-only; only this page changes the startup default.
 - **零侵入 / Zero rewrites** — 只往 `<html>` 上写属性、加一条控制栏，绝不重构宿主 DOM，React 重绘后自动重新挂载，也不影响 `dsh-deepseek-chat` 这类别的插件。Only `<html>` attributes and one control bar; the host's markup is never restructured, everything re-resolves after React rebuilds, and other sidebar plugins keep working.
 - **会话不用再点「展开其余」/ No more "Show N more"** — 已展开的分组不再折成 5 条，展开完成后「收起」按钮不再显示；按宿主自己的按钮展开、不改宿主 DOM。折叠的分组保持折叠（那是宿主自己的持久化状态）。`EXPAND_ALL_SESSIONS=off` 可恢复原样。Expanded groups are driven through the host's own overflow button until nothing is hidden; folded groups stay folded because that state belongs to the host store. `EXPAND_ALL_SESSIONS=off` restores DSH's folding.
@@ -143,8 +148,8 @@ export function apply(ctx) {
 dsh plugin --profile desktop add dsh-sidebar-suite
 ```
 
-本地开发可把包名换成本目录路径或 `.tgz` 安装包。已在 **DSH 0.2.2-rc.5（desktop profile）** 与 **0.2.3-alpha.2（nightly，隔离 `DSH_HOME` 实跑）** 真机验证；`rc.1` / `rc.2` / `rc.3` 同样兼容但已过时。逐项 DOM 对照见本文末尾「宿主兼容与契约表」。
-For local development, point the same command at this folder or a packed `.tgz`. Tested on **DSH 0.2.2-rc.5 (desktop profile)** and **0.2.3-alpha.2** (nightly, run against an isolated `DSH_HOME`); rc.1 / rc.2 / rc.3 still work but are superseded. See the host compatibility table at the end of this document for the per-version DOM diff.
+本地开发可把包名换成本目录路径或 `.tgz` 安装包。已在 **DSH 0.3.0-rc.1（desktop profile，本机 `D:\program\harness`）** 真机验证；0.2.x 停在插件 1.1.9，0.4 及以后要等新画像。逐项 DOM 对照见本文末尾「宿主兼容与契约表」。
+For local development, point the same command at this folder or a packed `.tgz`. Tested on **DSH 0.3.0-rc.1 (desktop profile)**; 0.2.x stays on plugin 1.1.9 and 0.4+ waits for a new profile. See the host compatibility table at the end of this document for the per-version DOM diff.
 
 **升级插件包后仍需重启 / Upgrading the plugin package still needs a restart** — 安装新版或改 `lib/` 下的代码后，请完全退出并重新打开 DSH（客户端代码不热重载）。**但改配置不用重启**：0.2.8 起 `temp-session-config.txt` 的改动、以及详情页的任何开关，都在约 3 秒内原地生效。 / Config edits are the exception: from 0.2.8 they hot-reload in place within seconds.
 
@@ -250,11 +255,11 @@ Plain English: the Temp button now creates a real DSH session (sidebar entry, na
 
 ---
 
-## 宿主兼容与契约表 / Host compatibility & contracts（0.7.4）
+## 宿主兼容与契约表 / Host compatibility & contracts（2.0.1）
 
 > **维护者须知 / For maintainers**：本插件靠嗅探 DSH 侧栏的类名后缀和插槽来定位节点，不硬编码 CSS-module 哈希。DSH 每次改侧栏结构，按这张表逐项核对即可 —— 这是宿主假设的**唯一集中记录**，源码里的对应点都带 `rc.2` / `rc.3` 注释。改版时先搜这里的关键词。
 >
-> **宿主版本要求 / Requirement**：`package.json` 的 `engines.dsh = ">=0.2.2-rc.1 <0.3.0-0 || >=0.2.3-0 <0.3.0-0"`（0.8.6 起声明，0.8.7 起为双区间）。宿主 v0.2.1-alpha.3 起在**安装与 profile 启动时强制校验**该字段，缺省才回退 peer 规则；区间用带预发布比较器的写法，用宿主自带 semver 实测：0.2.2-rc.1→rc.5、0.2.2-rc.6、0.2.2、0.2.3 正式版、0.2.3-alpha.2 匹配；0.2.1 及更早、0.2.3-rc.1、0.3.0（含其预发布）拒绝。**为什么是两段**：semver 的预发布比较器只放行与它同 `major.minor.patch` 的预发布版本，单独的 `>=0.2.2-rc.1 <0.3.0-0` 会拒绝 `0.2.3-alpha.2`（0.2.2 的预发布区间不覆盖 0.2.3 的预发布）；第二段 `>=0.2.3-0 <0.3.0-0` 专门放行 0.2.3 系列。已验证 = rc.1–rc.5 契约矩阵 + rc.5 与 0.2.3-alpha.2 真机；**放宽区间必须与契约矩阵新增画像同步**，不要只改数字。The range is enforced by the host at install/boot; widen it only together with a new contract-matrix profile.
+> **宿主版本要求 / Requirement**：`package.json` 的 `engines.dsh = ">=0.3.0-0 <0.4.0-0"` —— **仅 DSH 0.3 系列**。0.3.0 的 alpha / rc / 正式版全部放行；0.2.x 与 0.4.x 一律拒绝。下界用 `0.3.0-0` 是 semver 的预发布技巧：普通 `>=0.3.0` 会把 `0.3.0-rc.1` 判为不兼容，`-0` 下界既能放行 rc 线，又把 0.2 挡在外面。宿主自 v0.2.1-alpha.3 起在**安装与 profile 启动时强制校验**该字段；客户端另读 `window.__DSH_BOOT__.release.version` 做运行时复核，非 0.3.x 时完全不碰宿主侧栏（只留设置页与降级原因）。已验证 = 0.3.0-rc.1 真机 + 契约矩阵新增画像；**放宽区间必须与契约矩阵新增画像同步**，不要只改数字。The manifest admits only the 0.3 line (all 0.3.0 prereleases and finals); the client re-checks the published release string at run time and leaves the host sidebar untouched on any other line. Widen the range only together with a new contract-matrix profile.
 
 | 依赖的宿主约定 / Contract | 用在源码哪里 / Where | 对应 DSH 版本 | 改版时怎么找 / On host change |
 | --- | --- | --- | --- |
@@ -278,6 +283,8 @@ Plain English: the Temp button now creates a real DSH session (sidebar entry, na
 - **rc.5（2026-11-18）**：宿主源码从 `app.asar` 解包到 `resources/app`；`DSH_CLIENT_VERSION` 仍由桌面主进程注入，侧栏 / 菜单 / Remote 契约无变化。搜索计费策略调整未触及本插件。`scripts/smoke-l5.mjs` 已同时识别两种安装布局，L5 冒烟 3/3 通过。
 - **0.2.3-alpha.2（2026-11-23，nightly 渠道）**：安装包里带的是 `resources/app.asar`，但**桌面更新器装完就把这个 asar 解包成 `resources/app/`**（本机 `resources/app.asar.purge-20261123-1842.bak` 就是被改名的旧包），所以同一版本在真实机器上会呈现两种布局，`scripts/smoke-l5.mjs` 两种都认（0.8.7 及以前文档里「0.2.3 退回 app.asar」只对了安装包那一半，已更正）；`schemastery` 3.19→3.20-alpha.1、`cordis` 4.1→4.2-alpha.1，但本插件只用 `schemastery` 的 schema 声明，用法未变。客户端三处变动与本插件相关：① `sidebar.panel.trailing` 新增官方插槽（面板行尾计数）——纯增量，本插件不占；② 侧栏滚动条从「JS 计时 2s」改成 CSS 过渡（`quietBars` 的 `transition`）——纯样式，互不影响；③ `theme-presenter` 新增对 `document.head` 的 `MutationObserver`，本插件的样式节点只在挂载/热重载时插一次，不会形成反馈环。真正影响功能的是**会话行不再绑定右键手势**：`contextMenus` 服务与 `session` 目标的贡献仍在，注册也仍然成功，但右键会话行不再打开共享菜单，于是「保留为正式会话 / 立即删除」在 0.8.6 上无声消失。0.8.7 改为「读一次弹层状态再决定」：右键时读 `contextMenus.active`，宿主已经打开就什么都不做；没打开就用同一个 `session` 目标自己调 `contextMenus.open()`，宿主原有的置顶/重命名/标为未读/分叉与本插件三项**出现在同一张菜单**里；`open()` 不可用或抛错时退回自有 DOM 菜单。已在解包出的 0.2.3-alpha.2 真机（隔离 `DSH_HOME`）逐项验证：三种布局、临时会话创建/计数/保留、详情页九个开关与配置热写、56px 图标条菜单与 Esc 回焦、右键原生菜单。
 
+- **0.3.0-rc.1（2026-12-12，当前 desktop 正式渠道）**：宿主升级指南 `v0.3.0-alpha.1` 只记录了一条插件侧破坏性变更 —— 移除实验性的 `@deepseek-ai/dsh-client-ui-rewind` bundle、`ctx.rewind` 服务与 `rewind` Remote（已发送消息下的撤回控件随之消失）。本插件从未 import 该包、从未读 `ctx.rewind`，所以行为不受影响。逐项核对侧栏构建产物（`dsh-client-ui-sidebar/lib/client.js`，0.3.0-rc.1）：CSS-module 前缀仍是 `wtg9ga_`，树仍是 `scrollRegion` → `scrollArea`（`grid-template-rows: 8px max-content 2px max-content`，`panelList` 在 `2/2`、`regionArea` 在 `4/2`），`[data-slot="sidebar.workspaces"]`、`sidebar.session.action`（hoc）、`sidebar.panellist.actions`、`plugins.bundle.config` 全部保留。2.0.0 因此只做两件事：把 `engines.dsh` 收紧成 0.3 单线，并在客户端加一道运行时版本闸门；布局代码一行未改。真机验证：三种布局切换、临时会话（创建 / 计数 / 保留 / 删除）、收藏、详情页设置与配置热重载、右键菜单均正常。
+
 **约定原则 / Rules**：只匹配语义后缀（`/scrollArea/`、`/panelList/`），绝不匹配构建生成的哈希前缀；宿主改版优先走官方插槽/服务，其次才用 DOM 嗅探；嗅探逻辑集中在 `resolveSidebar()` 一处。
 
-回归：`tests/test_047.mjs` 是可重复的**宿主契约矩阵**——用表驱动的 rc.1 / rc.2 / rc.3 / rc.4 / rc.5 / 0.2.3-alpha.2 六个画像驱动真实 bundle，逐项核对侧栏解析、控制栏归属、会话插槽、原生菜单注册与实际「打开目录」分支（无 Remote 时复制、有 Remote 时带 signal reveal）；rc.3/rc.4/rc.5/0.2.3 客户端契约相同这点在矩阵里显式断言；打包布局（`resources/app.asar` 归档形态与更新器解包后的 `resources/app/` 形态）由 smoke 工具的启动器探测覆盖，两种都认。新宿主版本只需加一行画像。`tests/test_034.mjs` 固化 rc.2 的 DOM 类名契约；`tests/test_035.mjs` 盯住 `scrollArea`/`scrollRegion` 解析；`tests/test_038.mjs` 盯住 rc.3 插槽；`tests/test_045.mjs` 盯住缺关键路由时徽标转红；`tests/test_046.mjs` 覆盖 rc.1 统一菜单、rc.2 原生收纳让位与「打开会话目录」。跑 `npm test` 全绿即视为契约未被破坏。
+回归：`tests/test_047.mjs` 是可重复的**宿主契约矩阵**——用表驱动的 rc.1 / rc.2 / rc.3 / rc.4 / rc.5 / 0.2.3-alpha.2 / 0.3.0-rc.1 七个画像驱动真实 bundle，逐项核对侧栏解析、控制栏归属、会话插槽、原生菜单注册与实际「打开目录」分支（无 Remote 时复制、有 Remote 时带 signal reveal）；rc.3/rc.4/rc.5/0.2.3/0.3.0 客户端契约相同这点在矩阵里显式断言；打包布局（`resources/app.asar` 归档形态与更新器解包后的 `resources/app/` 形态）由 smoke 工具的启动器探测覆盖，两种都认。新宿主版本只需加一行画像。`tests/test_034.mjs` 固化 rc.2 的 DOM 类名契约；`tests/test_035.mjs` 盯住 `scrollArea`/`scrollRegion` 解析；`tests/test_038.mjs` 盯住 rc.3 插槽；`tests/test_045.mjs` 盯住缺关键路由时徽标转红；`tests/test_046.mjs` 覆盖 rc.1 统一菜单、rc.2 原生收纳让位与「打开会话目录」。跑 `npm test` 全绿即视为契约未被破坏。

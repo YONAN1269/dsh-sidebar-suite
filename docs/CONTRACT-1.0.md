@@ -47,11 +47,12 @@ Removing or renaming any config key in 1.x would be a breaking change and will o
 
 ## 3. `sidebarSuite` 服务 / The service
 
-通过 `ctx.inject(['slots'])` 之后由本插件 `ctx.provide('sidebarSuite', …)` 发布。方法签名与语义在 1.x 内不变：
+通过 `ctx.inject(['slots'])` 之后由本插件 `ctx.provide('sidebarSuite', …)` 发布。方法签名与语义在 2.x 内不变：
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
 | `version` | `string` | 插件版本号 |
+| `host` | `{ line: '0.3.x', version: string, supported: boolean }` | 2.0.0 起：本构建支持的宿主线、本次实际观察到的宿主版本（可能为空）、运行时闸门是否放行。非 0.3.x 时 `supported:false`，布局路径不运行 |
 | `registerTab` | `(descriptor) => dispose` | 注册一个页签，返回自己的注销函数（可直接交给 `ctx.effect`） |
 | `unregisterTab` | `(id) => void` | 注销指定页签 |
 | `getTabs` | `() => Tab[]` | 当前已注册页签的快照 |
@@ -142,13 +143,14 @@ State-changing routes are POST-only and always answer `{ ok, … }` / `{ ok: fal
 
 ## 7. 宿主兼容范围 / Host compatibility
 
-`engines.dsh = ">=0.2.2-rc.1 <0.3.0-0 || >=0.2.3-0 <0.3.0-0"`。
+`engines.dsh = ">=0.3.0-0 <0.4.0-0"`（2.0.0 起；**只兼容 DSH 0.3 系列**）。
 
-- 已验证：DSH `0.2.2-rc.1 → rc.5`（契约矩阵 54/54）、`rc.5` 真机、`0.2.3-alpha.2` 真机。
-- **明确拒绝 `0.3.0`**：0.3.0 至今未发布，本插件不会对未验证的宿主宣称兼容。等 0.3 发布并稳定一段时间后，再单独评估放宽。
+- 已验证：DSH `0.3.0-rc.1` 真机（桌面版）+ 契约矩阵新增画像；1.x 时代的 `0.2.2-rc.1 → rc.5` 与 `0.2.3-alpha.2` 记录见 CHANGELOG。
+- **明确拒绝 `0.2.x` 与 `0.4.x`**：0.2 的宿主契约本插件仍能跑，但 2.0.0 不再声明；0.4 尚未发布/验证，等有画像再放宽。
+- 运行时复核：客户端读 `window.__DSH_BOOT__.release.version`，已知且非 0.3.x 时**完全不碰宿主侧栏**，只保留设置页并记录降级原因。
 - 遇到未知宿主时，1.0.0 起会**优雅降级**（隐藏自己的控件、保留宿主原样），而不是把侧栏搞崩。
 
-`0.3.0` is refused on purpose: it has not shipped, so nothing can be verified against it. Unknown host shapes now degrade gracefully instead of breaking the sidebar.
+2.0.0 admits only the 0.3 line; the client re-checks the published release at run time and degrades gracefully on anything else.
 
 ---
 

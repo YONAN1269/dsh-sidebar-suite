@@ -51,6 +51,8 @@ for (const [lang, loc] of [['zh', zh], ['en', en]]) {
   }
   check(`locale/${lang}: states practicality`, typeof one === 'string' && one.includes('强实用性') && one.includes('seriously practical'))
   check(`locale/${lang}: states visual quality`, typeof one === 'string' && one.includes('好看') && one.includes('good-looking'))
+  check(`locale/${lang}: declares DSH 0.3-only compatibility`,
+    typeof one === 'string' && (lang === 'zh' ? one.includes('仅兼容 DSH 0.3.x') : one.startsWith('DSH 0.3.x ONLY')))
   check(`locale/${lang}: detail document still wired`, loc.meta.detail === 'DETAIL.md')
 }
 check('locale: zh and en expose the same meta keys',
@@ -59,6 +61,8 @@ check('locale: zh and en expose the same meta keys',
 // ---- the long detail document --------------------------------------------
 check('DETAIL: opening blockquote declares the positioning', detail.slice(0, 1200).includes('**这是一款专门针对改进 DSH 左侧栏体验的插件。**'))
 check('DETAIL: English opening declares the positioning', detail.slice(0, 1600).includes('**This is a plugin dedicated to improving the DSH sidebar experience.**'))
+check('DETAIL: opening states DSH 0.3-only compatibility', detail.slice(0, 2200).includes('仅兼容 DSH 0.3.x')
+  && detail.slice(0, 2200).includes('DSH 0.3.x only'))
 check('DETAIL: has a "what this plugin is" section', detail.includes('## 这是一款什么插件 / What this plugin is'))
 check('DETAIL: has a practicality section', detail.includes('### 强实用性 / Seriously practical'))
 check('DETAIL: has a visual-quality section', detail.includes('### 美观性 / Looks native'))

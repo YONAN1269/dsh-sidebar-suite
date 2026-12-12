@@ -215,6 +215,13 @@ async function main() {
       client.includes('runtime.pageBar.parentNode === row'))
     check('R11: the row goes before the panel toggle',
       client.includes('row.insertBefore(pageBar, toggle)'))
+    check('R12: the brand is resolved by class, never by first child',
+      client.includes('function sidebarBrandButton(row)') &&
+      client.includes("String(child.className || '').indexOf('brand')") &&
+      !client.includes('row.firstElementChild.setAttribute'))
+    check('R13: a row reordered by React is put back to [brand][pages][toggle]',
+      client.includes('pageBarPlacedIn(row, pageBar)') &&
+      client.includes('pageIndex === brandIndex + 1'))
   }
 
   // ---- 2. clicking selects the host panel ------------------------------

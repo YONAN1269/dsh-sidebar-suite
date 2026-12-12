@@ -153,19 +153,35 @@ function findLauncher() {
 const t0 = Date.now()
 const since = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`
 
-function run(exe, args, env, timeoutMs) {
+function run(exe, args, env, timeoutMs, stopOn) {
   return new Promise((resolveRun) => {
     const child = spawn(exe, args, { cwd: 'C:\\', env, windowsHide: true })
     let out = ''
-    const collect = (buf) => { if (out.length < 400000) out += buf.toString('utf8') }
+    let settled = false
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolveRun(result)
+    }
+    const collect = (buf) => {
+      if (out.length < 400000) out += buf.toString('utf8')
+      // A launcher that ignores the requested subcommand (0.3 desktop shell)
+      // prints its web address and then serves forever. Stop it at the first
+      // line instead of waiting out the whole install timeout.
+      if (stopOn && out.length < 400000 && stopOn.test(out)) {
+        killTree(child.pid)
+        finish({ code: 'matched', out })
+      }
+    }
     child.stdout.on('data', collect)
     child.stderr.on('data', collect)
     const timer = setTimeout(() => {
       killTree(child.pid)
-      resolveRun({ code: 'timeout', out })
+      finish({ code: 'timeout', out })
     }, timeoutMs)
-    child.on('error', (e) => { clearTimeout(timer); resolveRun({ code: 'spawn-error', out: String(e && e.message) }) })
-    child.on('close', (code) => { clearTimeout(timer); resolveRun({ code, out }) })
+    child.on('error', (e) => { finish({ code: 'spawn-error', out: String(e && e.message) }) })
+    child.on('close', (code) => { finish({ code, out }) })
   })
 }
 
@@ -251,7 +267,21 @@ function hostCliRuntimeHint(out) {
 // L5.1 安装
 {
   const args = [...launcher.prefix, 'plugin', '--profile', 'web', 'add', spec]
-  const r = await run(launcher.exe, args, env, opts.installTimeout * 1000)
+  const r = await run(launcher.exe, args, env, opts.installTimeout * 1000, /dsh web:\s*https?:\/\//)
+  // 0.3 desktop shell: its launcher no longer dispatches `plugin` subcommands.
+  // It boots the normal web host instead (prints `dsh web: http://…`) and never
+  // exits, so this harness cannot install into a sandbox profile. Say so
+  // explicitly (exit 3 = not applicable) instead of reporting a plugin failure.
+  if (r.code !== 0 && r.code !== 'spawn-error' && /dsh web:\s*https?:\/\//.test(r.out)) {
+    console.log('[1/3] SKIP  L5.1 沙盒安装  0.3 桌面壳的 CLI 不再执行 plugin 子命令，已直接启动 web 服务')
+    console.log('      L5 只适用于仍提供 `dsh plugin` 的 0.2 CLI；0.3 请在真机插件页安装后逐项点验。')
+    if (!opts.keep) {
+      try { rmSync(home, { recursive: true, force: true, maxRetries: 3 }) } catch { /* 留给人工清理 */ }
+    } else {
+      console.log(`\n临时目录已保留: ${home}`)
+    }
+    process.exit(3)
+  }
   const ok = r.code === 0
   if (ok) {
     record('1/3', 'L5.1 沙盒安装', true, `(${since()})`)

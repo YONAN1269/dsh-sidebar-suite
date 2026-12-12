@@ -1,12 +1,47 @@
 # 更新日志 / Changelog
 
-> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`）。
+> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`）。
 > `1.0.0` 是本地稳定版基线，未单独上架 npm；它的契约与兜底改动随本次 `1.1.0` 一起发布。
+> `2.0.0` 是 DSH 0.3 适配的本地基线，未单独上架；它的加载闸门与运行时复核随 `2.0.1` 一起发布。
 > `1.1.1` 因 npm registry 的幽灵 staged 版本槽被占用（`npm stage list` 查不到该 stage，但发布返回 `409 Cannot publish over previously staged version "1.1.1"`）未实际上架；`1.1.2` 是同一批代码的正式发布号。
 > ⚠️ **`0.3.0` 已弃用 / deprecated**：它会让 DSH 卡在 `Loading plugins…` 且主窗口不显示（见 0.4.0 章节「修复启动死循环」）。请升级到 `0.5.0` 或更高版本。`0.3.0` hangs DSH on the loading screen; upgrade to 0.5.0 or later.
 > `0.2.0`、`0.2.1`、`0.2.2`、`0.2.3` 是开发过程中的本地迭代号，**从未单独发布**；它们的功能一次性随 `0.2.4` 上线，所以在下面合并记录。
 >
 > Versions mirror the npm registry. `0.2.0`–`0.2.3` were local iteration numbers that were never published on their own; all of their features shipped together in `0.2.4`.
+
+---
+
+## 2.0.1 — 修复收起再展开后页签条跑到品牌左边（2026-12-12 发布）
+
+**现象**：点左上角的「收起侧边栏」，再点标题栏按钮展开，`对话 / Chat / API` 三个页签从左栏品牌的**右边**跳到了**左边**，压住品牌，品牌也不再按紧凑模式缩放。
+
+**根因**：宿主 Windows 标题栏模式下，收起时 logoRow 里的 `brand` 会被 React 卸载成 `rail` 状态，插件页签条仍留在行内；再展开时 React 先插回 `brand`，于是 DOM 变成 `[页签条][brand][toggle]`。`ensurePageBar()` 只判断 `parentNode === row` 就提前返回，没有复核子节点顺序；`setBrandCompact()` 又把 `row.firstElementChild` 当成品牌 —— 此时第一个子节点已经是页签条，结果把 `data-dsbs-brand="compact"`（`zoom:.78`）打在了页签条自己身上。
+
+**修复**：
+- 新增 `sidebarBrandButton(row)`：按 `class*="brand"` 找真正的品牌按钮，不再信任 `firstElementChild`。
+- 新增 `pageBarPlacedIn(row, pageBar)`：要求页签条紧跟在品牌之后（`[brand][pages][toggle]`）；顺序不对就重新 `insertBefore(toggle)`，不再因为 parent 相同而跳过。
+- `setBrandCompact()` 只标记真正的品牌，并清掉页签条上遗留的 `data-dsbs-brand`。
+- 无 toggle 的布局改为锚定品牌后一位插入，避免 `appendChild` 把页签条放到最前。
+
+**回归**：`test_064` 增加 R12/R13 两条源码契约断言；真机 CDP 复测「展开 → 收起 → 再展开」后 DOM 顺序保持 `[brand][pages][toggle]`，页签条回到品牌右侧（x=180，品牌 x=8）。全量：72 套件 / 2,213 通过 / 0 失败 / 6 跳过。
+
+---
+
+## 2.0.0 — 只兼容 DSH 0.3：加载闸门 + 运行时复核（2026-12-12 发布）
+
+**背景**：宿主升级到 **DSH 0.3.0-rc.1**（桌面版，`D:\program\harness`），而 `engines.dsh` 还停在 `>=0.2.2-rc.1 <0.3.0-0 || >=0.2.3-0 <0.3.0-0` —— 按 semver 这个区间把 0.3 的所有预发布和正式版全部判为不兼容，宿主会在 profile 启动时直接拒绝加载整个 bundle，侧栏插件等于没装。
+
+**宿主 0.3.0 到底改了什么（插件侧）**：宿主升级指南 `v0.3.0-alpha.1` 只记录一条破坏性变更 —— 移除实验性的 `@deepseek-ai/dsh-client-ui-rewind` bundle、`ctx.rewind` 服务与 `rewind` Remote。本插件从未 import 它，也没有读过 `ctx.rewind`。逐项核对 0.3.0-rc.1 的侧栏构建产物：CSS-module 前缀、`scrollRegion` → `scrollArea` 四行网格、`panelList` / `regionArea` 的 `grid-row`、`[data-slot="sidebar.workspaces"]`、`sidebar.session.action`（hoc）、`sidebar.panellist.actions`、`plugins.bundle.config`、`connection.fetch.register`、`contextMenus` 全部保持原样。所以布局代码一行未改。
+
+**改法（两件）**：
+- `package.json`：`engines.dsh` 收紧为 `">=0.3.0-0 <0.4.0-0"` —— **只声明 DSH 0.3 系列**，0.3.0 的 alpha / rc / 正式版全部放行，0.2.x 与 0.4.x 拒绝。下界用 `-0` 是为了让 `0.3.0-rc.1` 通过 semver 的预发布规则；版本号升到 `2.0.0`（不再支持 0.2.x，属于主版本变更）。
+- `lib/client.js`：新增运行时闸门。读 `window.__DSH_BOOT__.release.version`（桌面版发布 `0.3.0-rc.1`，本地构建再带提交号，只取前三段），已知且不是 `0.3.x` 时**完全不碰宿主侧栏**（不装控制栏、不扫会话行、不挂 observer），只保留设置页并记录降级原因；宿主没发布版本号时（旧壳、测试环境）视为未知而不是不兼容，交给 `engines` 闸门。`data-dsbs-host` 属性记录本次实际观察到的宿主版本，`ctx.sidebarSuite.host` 暴露 `{ line, version, supported }` 给第三方页签做能力判断。
+
+**测试**：契约矩阵新增 `0.3.0-rc.1 (current desktop, app.asar)` 画像（第 7 档，与 rc.3+ 同一 client contract），`test_047` 的覆盖断言同步，并新增 6 条运行时闸门断言（0.3.0-rc.1 带提交号放行、0.4.0 不挂控制栏、诊断属性、`host.supported:false`、常量与 engines 一致）；`test_058` / `test_062` 的 engines 精确断言改为 0.3 单区间；`test_061` 校验 DETAIL 文档里的区间一致。全量：72 套件 / 2,211 通过 / 0 失败 / 6 跳过。
+
+**L5 的边界**：`scripts/smoke-l5.mjs` 依赖 `dsh plugin --profile … add`。0.3 桌面壳的 CLI 不再执行 `plugin` 子命令，会直接启动 web 服务并常驻，所以 0.3 上的 L5 会明确 SKIP（退出码 3），`verify-compat` 将其标为 SKIP 而不是失败；0.3 的交付验证改用真机（插件页、三种布局、临时会话、收藏、右键菜单）。
+
+**升级提示**：0.2.x 用户不要装 2.0.0，留在 1.1.9；0.3.x 用户装完请从托盘彻底退出 DSH 再打开（客户端代码不热重载）。
 
 ---
 

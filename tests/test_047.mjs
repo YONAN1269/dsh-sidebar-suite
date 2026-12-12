@@ -50,6 +50,13 @@ const PROFILES = [
   // resources/app on first launch, so both forms exist for this version; the
   // field records what the package ships, the layout check below covers both.
   { name: '0.2.3-alpha.2 (nightly, app.asar installer, no row gesture)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
+  // 2.0.0 — the current desktop build (0.3.0-rc.1) keeps the same client
+  // contract: same scrollRegion/scrollArea tree, same sidebar.session.action
+  // hoc slot, same panelList semantic class. Its only plugin-facing breaking
+  // change is the removed @deepseek-ai/dsh-client-ui-rewind bundle, which this
+  // plugin never imported. The row below is here so a future 0.3.x build has a
+  // named target instead of "current" silently drifting.
+  { name: '0.3.0-rc.1 (current desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
 ]
 
 const STATUS_OK = JSON.stringify({
@@ -113,6 +120,12 @@ function mountProfile(profile) {
     addEventListener() {}, removeEventListener() {}, dispatchEvent() {},
     open() { return null }, setTimeout: sbTimeout, clearTimeout, setInterval: sbInterval, clearInterval,
   }
+  // A5 — the runtime host gate reads this manifest at apply() time. Only the
+  // gate cases set it; the legacy matrix stays "unknown" on purpose so the old
+  // structural degradation paths keep their original coverage.
+  if (profile.hostVersion) {
+    host.__DSH_BOOT__ = { release: { version: profile.hostVersion, commit: 'test' } }
+  }
   const sandbox = {
     window: host, document: doc,
     navigator: {
@@ -169,9 +182,10 @@ function mountProfile(profile) {
     if (profile.remote) scope.remote = { session: remoteSession }
     return scope
   }
+  const provided = {}
   const ctx = {
     locale: { getSnapshot: () => ({ active: 'zh-CN' }), subscribe() { return () => {} }, register() { return () => {} } },
-    effect(fn) { return fn() }, get() { return undefined }, provide() {},
+    effect(fn) { return fn() }, get() { return undefined }, provide(name, value) { provided[name] = value },
     inject(deps, cb) {
       if (typeof cb !== 'function') return
       const scope = injectedScope()
@@ -189,7 +203,7 @@ function mountProfile(profile) {
   }
   mod.apply(ctx)
   return {
-    doc, tree, mod, slotRegistered, nativeMenus,
+    doc, tree, mod, slotRegistered, nativeMenus, provided,
     copyInfo: () => ({ calls: copyCalls, text: copiedText }),
     remoteCalls,
   }
@@ -197,8 +211,8 @@ function mountProfile(profile) {
 
 async function main() {
   // The matrix itself must stay the single source of truth for the profiles.
-  check('matrix: covers rc.1, rc.2, rc.3, rc.4 and current',
-    PROFILES.length === 6 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3']
+  check('matrix: covers rc.1, rc.2, rc.3, rc.4, rc.5, 0.2.3 and current 0.3.0',
+    PROFILES.length === 7 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3', '0.3.0']
       .every((v) => PROFILES.map((p) => p.name).join('|').includes(v)))
 
   const results = []
@@ -273,6 +287,44 @@ async function main() {
     }
   }
 
+  // A5 — the runtime host gate. The matrix above stays "unknown" (no boot
+  // manifest), so these two mounts are the only place a known release is
+  // published. 0.3.0-rc.1 with a local-build commit suffix must pass; 0.4.0
+  // must mount nothing at all and report itself through the service.
+  const GATE_BASE = { grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true }
+  const gateMount = async (version) => {
+    const m = mountProfile({ ...GATE_BASE, name: 'gate ' + version, hostVersion: version })
+    await settle()
+    return m
+  }
+  const current = await gateMount('0.3.0-rc.1-644b8bf')
+  check('gate: current 0.3.0-rc.1 desktop build is admitted',
+    current.doc.querySelectorAll('[data-dsbs-bar]').length > 0
+      && current.doc.documentElement.getAttribute('data-dsbs-host') === '0.3.0-rc.1-644b8bf')
+  check('gate: admitted host reports the 0.3 line',
+    current.provided.sidebarSuite
+      && current.provided.sidebarSuite.host.line === '0.3.x'
+      && current.provided.sidebarSuite.host.version === '0.3.0-rc.1-644b8bf'
+      && current.provided.sidebarSuite.host.supported === true,
+    JSON.stringify(current.provided.sidebarSuite && current.provided.sidebarSuite.host))
+
+  const future = await gateMount('0.4.0')
+  check('gate: a known non-0.3 host mounts no control bar',
+    future.doc.querySelectorAll('[data-dsbs-bar]').length === 0
+      && future.doc.querySelectorAll('[data-dsbs-page]').length === 0)
+  check('gate: refused host is still identified for diagnostics',
+    future.doc.documentElement.getAttribute('data-dsbs-host') === '0.4.0')
+  check('gate: refused host reports supported:false to consumers',
+    future.provided.sidebarSuite
+      && future.provided.sidebarSuite.host.version === '0.4.0'
+      && future.provided.sidebarSuite.host.supported === false,
+    JSON.stringify(future.provided.sidebarSuite && future.provided.sidebarSuite.host))
+
+  const PKG = JSON.parse(fs.readFileSync(ROOT + '/package.json', 'utf8'))
+  check('gate: client host line constants match package engines',
+    /HOST_LINE_MAJOR = 0/.test(SRC) && /HOST_LINE_MINOR = 3/.test(SRC)
+      && PKG.engines.dsh === '>=0.3.0-0 <0.4.0-0', PKG.engines.dsh)
+
   // Cross-profile invariants: the code paths are shared, so a profile-specific
   // regression must never fork into a second implementation.
   check('matrix: one sidebar resolver for all profiles',
@@ -284,12 +336,13 @@ async function main() {
   check('matrix: one health badge reader for all profiles',
     (SRC.match(/function readHealth\(/g) || []).length === 1)
 
-  // rc.3, rc.4 and rc.5 really do expose the same CLIENT contract — the rc.5
-  // difference is packaging (app.asar -> resources/app), which is checked
-  // against the smoke tool rather than pretending it changes the sidebar.
+  // rc.3+ (through the current 0.3.0-rc.1 desktop build) expose the same
+  // CLIENT contract — later differences are packaging (app.asar -> resources/
+  // app), checked against the smoke tool rather than pretending they change
+  // the sidebar.
   const shaped = PROFILES.filter((p) => p.shape)
-  check('matrix: rc.3/rc.4/rc.5/0.2.3 share one client contract by design',
-    shaped.length === 4 && new Set(shaped.map((p) => p.shape)).size === 1,
+  check('matrix: rc.3/rc.4/rc.5/0.2.3/0.3.0 share one client contract by design',
+    shaped.length === 5 && new Set(shaped.map((p) => p.shape)).size === 1,
     shaped.map((p) => p.name + ':' + p.shape).join(' | '))
   const SMOKE_SRC = fs.readFileSync(ROOT + '/scripts/smoke-l5.mjs', 'utf8')
   // Both packaging layouts are live in the field: an install may sit at

@@ -52,7 +52,7 @@ const checks = []
 console.log('=== DSH 宿主兼容巡检 ===\n')
 
 // 1) 契约矩阵（纯本地，无需宿主）
-process.stdout.write('[1/2] 运行宿主契约矩阵（rc.1–rc.5）...\n')
+process.stdout.write('[1/2] 运行宿主契约矩阵（rc.1–rc.5 / 0.2.3 / 0.3.0-rc.1）...\n')
 const matrix = await runNode('tests/test_047.mjs', [])
 const matrixOk = matrix.code === 0
 checks.push({ name: '宿主契约矩阵', ok: matrixOk, summary: lastLine(matrix.out) })
@@ -69,7 +69,11 @@ if (matrixOnly) {
   const smoke = await runNode('scripts/smoke-l5.mjs', smokeArgs)
   const out = String(smoke.out || '')
   const noHost = /找不到|未找到|无法定位|no launcher|找不到 dsh|致命.*(dsh|启动器)/i.test(out)
-  if (noHost || smoke.code === 2) {
+  if (smoke.code === 3) {
+    checks.push({ name: 'L5 启动冒烟', skip: true, summary: '0.3 桌面壳不提供 plugin CLI，已改用真机验证' })
+    console.log('    SKIP  0.3 桌面壳的 CLI 直接启动 web 服务，不执行 plugin 子命令')
+    console.log('    提示：L5 仍适用于 0.2 CLI；0.3 请用插件页安装后真机点验')
+  } else if (noHost || smoke.code === 2) {
     checks.push({ name: 'L5 启动冒烟', skip: true, summary: '本机未探测到 DSH' })
     console.log('    SKIP  本机未探测到 DSH（契约矩阵仍已验证）')
     console.log('    提示：用 --cli <DSH 安装目录> 指定路径后可跑完整巡检')

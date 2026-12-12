@@ -225,14 +225,12 @@ async function main() {
     !/if \(tempMenuUnmount \|\| tempMenuMode === 'native'\) return/.test(client))
 
   // semver excludes prereleases unless a comparator carries the same
-  // major.minor.patch tuple, so `>=0.2.2-rc.1 <0.3.0-0` rejects every
-  // 0.2.3-alpha/rc build — the exact host this release was verified on. The
-  // second clause exists only for that; do not "simplify" it away.
+  // major.minor.patch tuple, so `>=0.2.2-rc.1 <0.3.0-0` rejected every 0.3
+  // prerelease. 2.0.0 targets the 0.3 line only, and uses the `-0` lower bound
+  // so 0.3.0-rc.1 is admitted while 0.2.x and 0.4.x are refused.
   const pkg = JSON.parse(fs.readFileSync(ROOT + '/package.json', 'utf8'))
-  check('A1: engines admits 0.2.3 prereleases, not just 0.2.2 ones',
-    />=0\.2\.2-rc\.1/.test(pkg.engines.dsh) &&
-    />=0\.2\.3-0 <0\.3\.0-0/.test(pkg.engines.dsh) &&
-    /<0\.3\.0-0/.test(pkg.engines.dsh),
+  check('A1: engines admits the 0.3 rc line and nothing outside 0.3',
+    /^>=0\.3\.0-0 <0\.4\.0-0$/.test(pkg.engines.dsh),
     String(pkg.engines.dsh))
 
   // ---- C. tooltip counter follows a creation -----------------------------
