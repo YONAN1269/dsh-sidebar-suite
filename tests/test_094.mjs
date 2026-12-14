@@ -136,20 +136,25 @@ function makeRoot(doc) {
 }
 
 const TEMP_IDS = ['session-094-a', 'session-094-b']
-function makeStatus() {
+function makeStatus(count, revision) {
   return {
     ok: true,
     env: { plugin: '1.1.7', dshClient: '0.2.3', node: '24.9.0', platform: 'win32' },
     routes: { registered: 14, errors: [], paths: [] },
-    tempCount: TEMP_IDS.length,
+    tempCount: count,
     trash: { prunes: 0, kept: 0, bytes: 0 },
     keepDeleted: true,
-    configRevision: 3,
+    configRevision: revision,
   }
 }
 
 // ---------------------------------------------------------------- sandbox
-function buildClient() {
+// `ids` is a live array so a test can empty it and prove the fast path stops
+// sweeping once nothing is tagged (G6). `control.revision` lets that test bump
+// the status revision, which is what makes the client re-read the id list.
+function buildClient(ids) {
+  const sessionIds = Array.isArray(ids) ? ids : TEMP_IDS.slice()
+  const control = { revision: 3 }
   const timers = makeTimers()
   const tree = buildSidebar()
   const doc = tree.doc
@@ -173,14 +178,14 @@ function buildClient() {
   const fetchStub = async (url) => {
     const name = (String(url).split('dsh-temp-session.')[1] || '').split('?')[0]
     const body = (function () {
-      if (name === 'status') return makeStatus()
+      if (name === 'status') return makeStatus(sessionIds.length, control.revision)
       if (name === 'config') return { ok: true, showButton: true, inChatMode: 'hide', buttonStyle: 'pair',
         expandAllSessions: true, rowMenu: true, deleteOnExit: true, scheduleDelete: false,
         scheduleTime: '03:00', maxKept: 20, keepDeleted: true, keepDeletedDays: 7,
         configFile: 'C:/fake/temp-session-config.txt', configRevision: 3, found: true,
         schedule: { enabled: false, time: '03:00', nextRunAt: null, lastRunAt: null } }
-      if (name === 'list') return { ok: true, ids: TEMP_IDS.slice(), count: TEMP_IDS.length, maxKept: 20,
-        entries: TEMP_IDS.map((id) => ({ id, title: id })) }
+      if (name === 'list') return { ok: true, ids: sessionIds.slice(), count: sessionIds.length, maxKept: 20,
+        entries: sessionIds.map((id) => ({ id, title: id })) }
       return { ok: true }
     })()
     return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -232,7 +237,7 @@ function buildClient() {
   }
   mod.apply(ctx)
   const service = published.sidebarSuite || sandbox.window.__dshSidebarSuite
-  return { tree, doc, service, timers, observers, sandbox }
+  return { tree, doc, service, timers, observers, sandbox, control }
 }
 
 // scheduleSync chains microtasks and 0-ms timeouts; drain both, repeatedly.
@@ -372,6 +377,41 @@ async function main() {
       await drain(app.timers)
     })
     check('G5: an unrelated sibling change does not trigger a full pass', noise <= 3, 'queries=' + noise)
+  }
+
+  // ==== G6: the temp-row sweep is skipped when nothing is tagged =========
+  // 2.0.2 perf review: `applyTempRows()` is the only document-wide query on
+  // the fast path. With no tracked ids and no tagged row it cannot do any
+  // work, so the scan must not happen at all — while still untagging a row
+  // the moment the tracked set empties (a skipped scan must never leave a
+  // stale TEMP badge behind).
+  {
+    const ids = ['session-094-a']
+    const app = buildClient(ids)
+    await drain(app.timers)
+    await drain(app.timers)
+
+    const row = app.doc.createElement('div')
+    row.setAttribute('data-row-key', 'session:session-094-a')
+    app.tree.root.appendChild(row)
+    fireMutation(app.observers, app.tree.root, [{ type: 'childList', addedNodes: [row], removedNodes: [] }])
+    await drain(app.timers)
+    check('G6: a tracked temp row is tagged', row.getAttribute('data-dsbs-temp-row') === '1',
+      row.getAttribute('data-dsbs-temp-row'))
+
+    ids.length = 0
+    app.control.revision = 4
+    app.timers.fireInterval(3000, 1)
+    await drain(app.timers)
+    check('G6b: emptying the tracked set untags the row on the next tick',
+      row.hasAttribute('data-dsbs-temp-row') === false)
+
+    const sweepFree = await queriesAsync(async () => {
+      app.timers.fireInterval(1500, 5)
+      await drain(app.timers)
+    })
+    check('G6c: with nothing tagged, idle ticks no longer scan the row list', sweepFree <= 5,
+      'queries=' + sweepFree)
   }
 
   console.log('\n' + pass + ' passed, ' + fail + ' failed')
