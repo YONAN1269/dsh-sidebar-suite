@@ -226,11 +226,12 @@ async function main() {
 
   // semver excludes prereleases unless a comparator carries the same
   // major.minor.patch tuple, so `>=0.2.2-rc.1 <0.3.0-0` rejected every 0.3
-  // prerelease. 2.0.0 targets the 0.3 line only, and uses the `-0` lower bound
-  // so 0.3.0-rc.1 is admitted while 0.2.x and 0.4.x are refused.
+  // prerelease. 2.0.2 targets the 0.3 line only and floors it at the first
+  // build this plugin was verified on (0.3.0-rc.1), so rc.1/rc.2 and every 0.3
+  // final are admitted while the untested 0.3.0 alphas, 0.2.x and 0.4.x are not.
   const pkg = JSON.parse(fs.readFileSync(ROOT + '/package.json', 'utf8'))
-  check('A1: engines admits the 0.3 rc line and nothing outside 0.3',
-    /^>=0\.3\.0-0 <0\.4\.0-0$/.test(pkg.engines.dsh),
+  check('A1: engines admits the verified 0.3 builds and nothing outside 0.3',
+    /^>=0\.3\.0-rc\.1 <0\.4\.0-0$/.test(pkg.engines.dsh),
     String(pkg.engines.dsh))
 
   // ---- C. tooltip counter follows a creation -----------------------------

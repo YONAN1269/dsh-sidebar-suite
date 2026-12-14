@@ -50,13 +50,20 @@ const PROFILES = [
   // resources/app on first launch, so both forms exist for this version; the
   // field records what the package ships, the layout check below covers both.
   { name: '0.2.3-alpha.2 (nightly, app.asar installer, no row gesture)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
-  // 2.0.0 — the current desktop build (0.3.0-rc.1) keeps the same client
-  // contract: same scrollRegion/scrollArea tree, same sidebar.session.action
+  // 2.0.0 — the first desktop build on the 0.3 line (0.3.0-rc.1) keeps the same
+  // client contract: same scrollRegion/scrollArea tree, same sidebar.session.action
   // hoc slot, same panelList semantic class. Its only plugin-facing breaking
   // change is the removed @deepseek-ai/dsh-client-ui-rewind bundle, which this
-  // plugin never imported. The row below is here so a future 0.3.x build has a
-  // named target instead of "current" silently drifting.
-  { name: '0.3.0-rc.1 (current desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
+  // plugin never imported.
+  { name: '0.3.0-rc.1 (first 0.3 desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
+  // 2.0.2 — the current desktop build (0.3.0-rc.2, build 7196f87a). Verified
+  // against the shipped asar: @deepseek-ai/dsh-client-ui-sidebar@0.3.0-rc.2 is
+  // the rc.1 build up to the CSS-module hash prefix and the embedded build
+  // string; slots.ts / SidebarRoot.tsx / SidebarRoot.module.css are byte-equal.
+  // rc.2's only host-side delta is the CUA bundle migration in app-boot, which
+  // touches profile composition, not the sidebar. One row per 0.3 build keeps a
+  // future host change from landing under a generic "current" label.
+  { name: '0.3.0-rc.2 (current desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
 ]
 
 const STATUS_OK = JSON.stringify({
@@ -211,8 +218,8 @@ function mountProfile(profile) {
 
 async function main() {
   // The matrix itself must stay the single source of truth for the profiles.
-  check('matrix: covers rc.1, rc.2, rc.3, rc.4, rc.5, 0.2.3 and current 0.3.0',
-    PROFILES.length === 7 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3', '0.3.0']
+  check('matrix: covers rc.1, rc.2, rc.3, rc.4, rc.5, 0.2.3, 0.3.0-rc.1 and 0.3.0-rc.2',
+    PROFILES.length === 8 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3', '0.3.0-rc.1', '0.3.0-rc.2']
       .every((v) => PROFILES.map((p) => p.name).join('|').includes(v)))
 
   const results = []
@@ -288,25 +295,33 @@ async function main() {
   }
 
   // A5 — the runtime host gate. The matrix above stays "unknown" (no boot
-  // manifest), so these two mounts are the only place a known release is
-  // published. 0.3.0-rc.1 with a local-build commit suffix must pass; 0.4.0
-  // must mount nothing at all and report itself through the service.
+  // manifest), so these mounts are the only place a known release is
+  // published. Both shipped 0.3 desktop builds must pass with their local-build
+  // commit suffix; 0.4.0 must mount nothing at all and report itself through
+  // the service.
   const GATE_BASE = { grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true }
   const gateMount = async (version) => {
     const m = mountProfile({ ...GATE_BASE, name: 'gate ' + version, hostVersion: version })
     await settle()
     return m
   }
-  const current = await gateMount('0.3.0-rc.1-644b8bf')
-  check('gate: current 0.3.0-rc.1 desktop build is admitted',
-    current.doc.querySelectorAll('[data-dsbs-bar]').length > 0
-      && current.doc.documentElement.getAttribute('data-dsbs-host') === '0.3.0-rc.1-644b8bf')
-  check('gate: admitted host reports the 0.3 line',
-    current.provided.sidebarSuite
-      && current.provided.sidebarSuite.host.line === '0.3.x'
-      && current.provided.sidebarSuite.host.version === '0.3.0-rc.1-644b8bf'
-      && current.provided.sidebarSuite.host.supported === true,
-    JSON.stringify(current.provided.sidebarSuite && current.provided.sidebarSuite.host))
+  const ADMITTED = [
+    { version: '0.3.0-rc.1-644b8bf', label: '0.3.0-rc.1' },
+    { version: '0.3.0-rc.2-7196f87a', label: '0.3.0-rc.2' },
+  ]
+  for (const host of ADMITTED) {
+    const current = await gateMount(host.version)
+    check('gate: ' + host.label + ' desktop build is admitted',
+      current.doc.querySelectorAll('[data-dsbs-bar]').length > 0
+        && current.doc.documentElement.getAttribute('data-dsbs-host') === host.version,
+      current.doc.documentElement.getAttribute('data-dsbs-host'))
+    check('gate: ' + host.label + ' reports the 0.3 line',
+      current.provided.sidebarSuite
+        && current.provided.sidebarSuite.host.line === '0.3.x'
+        && current.provided.sidebarSuite.host.version === host.version
+        && current.provided.sidebarSuite.host.supported === true,
+      JSON.stringify(current.provided.sidebarSuite && current.provided.sidebarSuite.host))
+  }
 
   const future = await gateMount('0.4.0')
   check('gate: a known non-0.3 host mounts no control bar',
@@ -321,9 +336,13 @@ async function main() {
     JSON.stringify(future.provided.sidebarSuite && future.provided.sidebarSuite.host))
 
   const PKG = JSON.parse(fs.readFileSync(ROOT + '/package.json', 'utf8'))
+  // 2.0.2 — the declared floor is the first 0.3 build this plugin was verified
+  // on (rc.1), and the ceiling keeps 0.4 out. The old `0.3.0-0` floor also
+  // admitted the 0.3.0 alpha line, which was never tested; `rc.1` is the
+  // narrowest honest range that still admits rc.1, rc.2 and every 0.3 final.
   check('gate: client host line constants match package engines',
     /HOST_LINE_MAJOR = 0/.test(SRC) && /HOST_LINE_MINOR = 3/.test(SRC)
-      && PKG.engines.dsh === '>=0.3.0-0 <0.4.0-0', PKG.engines.dsh)
+      && PKG.engines.dsh === '>=0.3.0-rc.1 <0.4.0-0', PKG.engines.dsh)
 
   // Cross-profile invariants: the code paths are shared, so a profile-specific
   // regression must never fork into a second implementation.
@@ -336,13 +355,13 @@ async function main() {
   check('matrix: one health badge reader for all profiles',
     (SRC.match(/function readHealth\(/g) || []).length === 1)
 
-  // rc.3+ (through the current 0.3.0-rc.1 desktop build) expose the same
+  // rc.3+ (through the current 0.3.0-rc.2 desktop build) expose the same
   // CLIENT contract — later differences are packaging (app.asar -> resources/
   // app), checked against the smoke tool rather than pretending they change
   // the sidebar.
   const shaped = PROFILES.filter((p) => p.shape)
-  check('matrix: rc.3/rc.4/rc.5/0.2.3/0.3.0 share one client contract by design',
-    shaped.length === 5 && new Set(shaped.map((p) => p.shape)).size === 1,
+  check('matrix: rc.3/rc.4/rc.5/0.2.3/0.3.0-rc.1/0.3.0-rc.2 share one client contract by design',
+    shaped.length === 6 && new Set(shaped.map((p) => p.shape)).size === 1,
     shaped.map((p) => p.name + ':' + p.shape).join(' | '))
   const SMOKE_SRC = fs.readFileSync(ROOT + '/scripts/smoke-l5.mjs', 'utf8')
   // Both packaging layouts are live in the field: an install may sit at
@@ -352,6 +371,16 @@ async function main() {
     PROFILES.find((p) => p.name.includes('rc.5')).packaging === 'resources/app'
       && PROFILES.find((p) => p.name.includes('0.2.3')).packaging === 'resources/app.asar'
       && SMOKE_SRC.includes('resources/app.asar') && SMOKE_SRC.includes("'resources/app'"))
+
+  // 2.0.2 — the 0.3 desktop launcher can exit 0 without installing anything
+  // (subcommand no longer dispatched, or a running instance took over), so the
+  // smoke must verify the sandbox profile and exit 3 (SKIP) instead of PASS.
+  check('matrix: the smoke proves the install, not just exit 0',
+    /existsSync\(join\(profileDir, 'node_modules', 'dsh-sidebar-suite'\)\)/.test(SMOKE_SRC)
+      && /if \(ok && !installed\)/.test(SMOKE_SRC)
+      && /process\.exit\(3\)/.test(SMOKE_SRC))
+  check('matrix: the smoke treats a locked user-data-dir as SKIP',
+    /Unable to move the cache/.test(SMOKE_SRC) && /exitCode === 3 \? '结果：不适用/.test(SMOKE_SRC))
 
   // Guard the matrix table itself against silent narrowing.
   check('matrix: results recorded for every profile', results.length === PROFILES.length)

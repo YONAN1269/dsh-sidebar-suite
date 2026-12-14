@@ -217,7 +217,7 @@ async function main() {
     /unknown shape/i.test(UNKNOWN_HOST_PROFILE.name) && !/0\.3/.test(UNKNOWN_HOST_PROFILE.name),
     UNKNOWN_HOST_PROFILE.name)
   check('D1: engines.dsh pins the host to the 0.3 line (exact string)',
-    pkg.engines.dsh === '>=0.3.0-0 <0.4.0-0',
+    pkg.engines.dsh === '>=0.3.0-rc.1 <0.4.0-0',
     String(pkg.engines.dsh))
   check('D2: this suite is wired into npm test',
     /scripts\/run-tests\.mjs/.test(pkg.scripts.test || '') &&

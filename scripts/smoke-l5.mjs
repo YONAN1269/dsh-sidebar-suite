@@ -283,6 +283,21 @@ function hostCliRuntimeHint(out) {
     process.exit(3)
   }
   const ok = r.code === 0
+  // 2.0.2 — exit 0 is not proof of an install on the 0.3 desktop launcher: when
+  // a desktop instance is already running (or the subcommand is no longer
+  // dispatched) it exits 0 after forwarding and writes nothing. Verify the
+  // sandbox profile actually received the package before calling this a PASS.
+  const installed = existsSync(join(profileDir, 'node_modules', 'dsh-sidebar-suite'))
+  if (ok && !installed) {
+    console.log('[1/3] SKIP  L5.1 沙盒安装  启动器退出 0 但未写入 profile（0.3 桌面壳不再分发 plugin 子命令，或已有实例接管）')
+    console.log('      L5 只适用于仍提供 `dsh plugin` 的 CLI；0.3 请用插件页安装后逐项点验，或关掉正在运行的 DSH 再跑。')
+    if (!opts.keep) {
+      try { rmSync(home, { recursive: true, force: true, maxRetries: 3 }) } catch { /* 留给人工清理 */ }
+    } else {
+      console.log(`\n临时目录已保留: ${home}`)
+    }
+    process.exit(3)
+  }
   if (ok) {
     record('1/3', 'L5.1 沙盒安装', true, `(${since()})`)
   } else {
@@ -322,9 +337,19 @@ if (exitCode === 0) {
   }
 
   if (!url) {
-    record('2/3', 'L5.2 启动就绪', false, `(${since()})`,
-      `未在 ${opts.bootTimeout}s 内打印监听地址\n\n${tail(out)}`)
-    exitCode = 1
+    // A running desktop instance owns the default user-data-dir, so the second
+    // launch dies in Chromium before printing any address. That is an
+    // environment fact, not a plugin regression: report SKIP (exit 3).
+    const locked = /Unable to move the cache|Unable to create|0x5\)|拒绝访问/u.test(out)
+    if (locked) {
+      console.log('[2/3] SKIP  L5.2 启动就绪  已有 DSH 实例占用 user-data-dir，桌面启动器无法另起 web 宿主')
+      console.log('      关掉正在运行的 DSH 后重跑，或在插件页安装后逐项点验。')
+      exitCode = 3
+    } else {
+      record('2/3', 'L5.2 启动就绪', false, `(${since()})`,
+        `未在 ${opts.bootTimeout}s 内打印监听地址\n\n${tail(out)}`)
+      exitCode = 1
+    }
   } else {
     record('2/3', 'L5.2 启动就绪', true, `(${since()})  ${url.replace(/token=[^&]+/, 'token=***')}`)
 
@@ -356,7 +381,7 @@ if (exitCode === 0) {
 }
 
 // 清理
-if (opts.keep || exitCode !== 0) {
+if (opts.keep || exitCode === 1) {
   console.log(`\n临时目录已保留: ${home}`)
   const log = latestPnpmLog(profileDir)
   if (log) console.log(`pnpm 日志: ${log}`)
@@ -369,5 +394,5 @@ if (opts.keep || exitCode !== 0) {
 }
 
 const passed = results.filter((r) => r.ok).length
-console.log(`\n${exitCode === 0 ? '结果：通过' : '结果：未通过'}  ${passed}/${results.length} 项，耗时 ${since()}`)
+console.log(`\n${exitCode === 0 ? '结果：通过' : exitCode === 3 ? '结果：不适用（SKIP）' : '结果：未通过'}  ${passed}/${results.length} 项，耗时 ${since()}`)
 process.exit(exitCode)

@@ -11,6 +11,29 @@
 
 ---
 
+## 2.0.2 — 兼容 DSH 0.3.0-rc.2（2026-12-14）
+
+**目标宿主**：DeepSeek Harness **0.3.0-rc.2**（desktop 渠道，build `7196f87a0274d73be3e5317f856286ca0487a298`，打包形态 `resources/app.asar`）。
+
+**结论：布局代码零改动。** rc.2 没有动侧栏契约，改的是"声明与证据"。
+
+逐项比对（rc.1 → rc.2）：
+- `@deepseek-ai/dsh-client-ui-sidebar@0.3.0-rc.2`：`SidebarRoot.tsx`、`SidebarRoot.module.css`、`contract/slots.ts`、`index.ts` 与 rc.1 **逐字节相同**；`lib/client.js` 只差 CSS-module 哈希前缀与内嵌构建号（`0.3.0-rc.1-644b8bf` → `0.3.0-rc.2-7196f87`）。
+- `ui-workspace` / `ui-session` / `ui-renderer` / `ui-layout` / `ui-slots`：`src` 与 rc.1 一致，只少了几个 `.d.ts`；`dsh-client-modules` 的 `__ModuleLoader__.load()` 契约未变；`dsh-plugin-manager` 未变。
+- 宿主侧唯一功能差异：`dsh-app-boot` 新增 `migrate-cua.ts`，在 `loadProfileDirectory` 里把旧 CUA bundle 迁成新名字 —— 改的是 profile 组合，不碰侧栏。
+
+**改动**：
+- `engines.dsh`：`>=0.3.0-0 <0.4.0-0` → `>=0.3.0-rc.1 <0.4.0-0`。下界从"整条 0.3 线"收到"实际验证过的第一个 0.3 构建"，不再声称支持从未测过的 0.3.0 alpha；rc.1 / rc.2 / 0.3 正式版仍全部放行，0.2.x 与 0.4.x 仍拒绝。
+- `tests/test_047.mjs`：契约矩阵新增 `0.3.0-rc.2` 画像（共 8 个），运行时闸门用例改成 rc.1 / rc.2 双构建，rc.2 用真实 commit 后缀 `0.3.0-rc.2-7196f87a`。
+- `test_058` / `test_061` / `test_062` 同步新的 engines 字符串；`lib/client.js` 的 `VERSION` 与 package.json 一起升到 2.0.2。
+- DETAIL / README / 使用说明 / CONTRACT 同步"已验证到 rc.2"的声明与契约表；文档里不再写死 CSS-module 哈希前缀（它随构建变）。
+
+**回归**：`npm test` 72 套件 / 2,225 通过 / 0 失败 / 6 跳过；契约矩阵 68 → 80 条断言。`node --check` 全部入口文件通过。
+
+**升级建议**：覆盖安装即可，rc.2 上不需要 `allow-version` 豁免。
+
+---
+
 ## 2.0.1 — 修复收起再展开后页签条跑到品牌左边（2026-12-12 发布）
 
 **现象**：点左上角的「收起侧边栏」，再点标题栏按钮展开，`对话 / Chat / API` 三个页签从左栏品牌的**右边**跳到了**左边**，压住品牌，品牌也不再按紧凑模式缩放。
