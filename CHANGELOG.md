@@ -1,6 +1,6 @@
 # 更新日志 / Changelog
 
-> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`）。
+> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`、`2.0.3`）。
 > `1.0.0` 是本地稳定版基线，未单独上架 npm；它的契约与兜底改动随本次 `1.1.0` 一起发布。
 > `2.0.0` 是 DSH 0.3 适配的本地基线，未单独上架；它的加载闸门与运行时复核随 `2.0.1` 一起发布。
 > `1.1.1` 因 npm registry 的幽灵 staged 版本槽被占用（`npm stage list` 查不到该 stage，但发布返回 `409 Cannot publish over previously staged version "1.1.1"`）未实际上架；`1.1.2` 是同一批代码的正式发布号。
@@ -8,6 +8,32 @@
 > `0.2.0`、`0.2.1`、`0.2.2`、`0.2.3` 是开发过程中的本地迭代号，**从未单独发布**；它们的功能一次性随 `0.2.4` 上线，所以在下面合并记录。
 >
 > Versions mirror the npm registry. `0.2.0`–`0.2.3` were local iteration numbers that were never published on their own; all of their features shipped together in `0.2.4`.
+
+---
+
+## 2.0.3 — 兼容 DSH 0.3.0-rc.3（2026-12-16）
+
+**目标宿主**：DeepSeek Harness **0.3.0-rc.3**（desktop 渠道，build `4dc8703c334f03becd46d65654a70ca4303424be`，打包形态 `resources/app.asar`）。
+
+**结论：布局代码零改动。** rc.3 没有动侧栏契约，改的是"声明与证据"。
+
+逐项比对（rc.2 → rc.3，npm 包与安装后的 `app.asar` 双向核对）：
+- `@deepseek-ai/dsh-client-ui-sidebar@0.3.0-rc.3`：`SidebarRoot.tsx`（21,469 B）、`SidebarRoot.module.css`（25,905 B）、`contract/slots.ts`（12,235 B）、`index.ts`（6,314 B）与 rc.2 **SHA-256 逐字节相同**；`lib/client.js` 只差内嵌构建号（`0.3.0-rc.2-7196f87` → `0.3.0-rc.3-4dc8703`）。安装后的 `resources/app.asar` 内这四个源文件与 npm 包 SHA-256 一致，它的 `lib/client.js` 只差按构建生成的 CSS-module 哈希前缀（`wtg9ga_` / `hc2fJa_` 一类），把哈希前缀与构建号归一化后与 rc.2 产物完全相同。
+- `ui-workspace` / `ui-session` / `ui-renderer` / `ui-layout` / `ui-slots` / `ui-primitives` / `dsh-plugin-manager` / `dsh-client-shortcuts` / `dsh-app-boot`：除 `package.json` 的版本号外**零文件差异**。
+- `dsh-client-modules`：`lib/index.js` 只改了发布元数据里的 commit（`7196f87` → `4dc8703`），`__ModuleLoader__.load()` 加载器契约不变。
+- 宿主侧功能差异（rc.3 发布说明）：CUA 默认启用并加投屏预览虚拟指针，修复聊天模式误带工具、Windows CUA 按键释放与 UWP 临时窗口误判 —— 均不碰侧栏。
+
+**改动**：
+- `tests/test_047.mjs`：契约矩阵新增 `0.3.0-rc.3` 画像（共 9 个），运行时闸门用例追加 `0.3.0-rc.3-4dc8703c`（rc.1 / rc.2 / rc.3 三个构建全部放行），断言总数 80 → 90。
+- `lib/client.js`：`VERSION` 与 package.json 一起升到 2.0.3；宿主闸门注释更新为 rc.3 / build 4dc8703c（`HOST_LINE_MAJOR/MINOR` 与 `engines.dsh` 区间不变）。
+- `package.json`：`version` 2.0.2 → 2.0.3；`description` 的兼容声明改为"已验证 0.3.0-rc.3 / build 4dc8703c"；`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`。
+- DETAIL / README / 使用说明 / `docs/CONTRACT-1.0.md` / `scripts/verify-compat.mjs` 同步"已验证到 rc.3"的声明、契约表与画像数量。
+
+**回归**：`npm test` 72 套件 / 2,238 通过 / 0 失败 / 6 跳过；契约矩阵 80 → 90 条断言全绿。`node --check` 全部入口文件通过。
+
+**发版前代码审阅**：见 `docs/REVIEW-2.0.3.md`（代码审阅专家复核结论与修正项）。
+
+**升级建议**：覆盖安装即可，rc.3 上不需要 `allow-version` 豁免。
 
 ---
 
