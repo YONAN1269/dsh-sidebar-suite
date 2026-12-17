@@ -1,6 +1,6 @@
 # 更新日志 / Changelog
 
-> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`、`2.0.3`）。
+> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`、`2.0.3`、`2.0.4`）。
 > `1.0.0` 是本地稳定版基线，未单独上架 npm；它的契约与兜底改动随本次 `1.1.0` 一起发布。
 > `2.0.0` 是 DSH 0.3 适配的本地基线，未单独上架；它的加载闸门与运行时复核随 `2.0.1` 一起发布。
 > `1.1.1` 因 npm registry 的幽灵 staged 版本槽被占用（`npm stage list` 查不到该 stage，但发布返回 `409 Cannot publish over previously staged version "1.1.1"`）未实际上架；`1.1.2` 是同一批代码的正式发布号。
@@ -8,6 +8,34 @@
 > `0.2.0`、`0.2.1`、`0.2.2`、`0.2.3` 是开发过程中的本地迭代号，**从未单独发布**；它们的功能一次性随 `0.2.4` 上线，所以在下面合并记录。
 >
 > Versions mirror the npm registry. `0.2.0`–`0.2.3` were local iteration numbers that were never published on their own; all of their features shipped together in `0.2.4`.
+
+---
+
+## 2.0.4 — 兼容 DSH 0.3.0-rc.4（2026-12-17）
+
+**目标宿主**：DeepSeek Harness **0.3.0-rc.4**（desktop 渠道，build `63fc956a03bd0f5959dc06614651ee8016a6b53e`，打包形态 `resources/app.asar`）。
+
+**结论：布局代码零改动。** rc.4 的宿主源码与 rc.3 逐字节一致，改的只是构建号/commit 与按构建生成的 CSS-module 哈希前缀。
+
+逐项比对（rc.4 安装后的 `resources/app.asar` 对 npm `0.3.0-rc.3` 包，并用留存的 rc.3 桌面 asar 产物与已发布的 npm rc.4 包交叉核对；11 个宿主相关包）：
+- 除 `package.json`（仅版本号不同）与 `lib/` 构建产物外的全部文件（`src/**`、`locale`、README、LICENSE 等）**SHA-256 逐字节相同**。
+- 桌面 asar 侧栏 `lib/client.js` 与留存的 rc.3 asar 侧栏产物对比，除内嵌构建号（`0.3.0-rc.3-4dc8703` → `0.3.0-rc.4-63fc956`）外**逐字节相同**（CSS-module 哈希前缀 `wtg9ga` / `hc2fJa` 未变）。
+- 与 npm rc.3 包比对时有 5 个构建产物存在差异：`ui-sidebar` / `ui-workspace` / `ui-layout` / `ui-primitives` 的 `lib/client.js` 与 `dsh-client-modules` 的 `lib/index.js`；差异只来自 npm 包与桌面 asar 两条构建线各自的 CSS-module 哈希前缀，以及内嵌构建号/commit（`0.3.0-rc.3-4dc8703` → `0.3.0-rc.4-63fc956`；`dsh-client-modules` 内 `commit = "4dc8703"` → `"63fc956"`），归一化后与 rc.3 完全相同。交叉核对已发布的 npm rc.4 包：`ui-workspace` / `ui-layout` / `ui-renderer` / `ui-session` / `ui-slots` 的构建产物与 npm rc.3 逐字节相同，侧栏 npm 包只差内嵌构建号。
+- `ui-session` / `ui-renderer` / `ui-slots` / `dsh-plugin-manager` / `dsh-client-shortcuts` / `dsh-app-boot`：除 `package.json` 版本号外零差异。
+- 侧栏源码（`SidebarRoot.tsx` / `SidebarRoot.module.css` / `contract/slots.ts` / `index.ts` 等 25 个非构建文件）与 rc.3 完全一致：同一 `scrollRegion`/`scrollArea` CSS Grid、同一 `sidebar.session.action` 插槽、同一语义类名；`HOST_LINE_MAJOR/MINOR` 保持 `0 / 3`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`。
+
+**改动**：
+- `tests/test_047.mjs`：契约矩阵新增 `0.3.0-rc.4` 画像（共 10 个），运行时闸门用例追加 `0.3.0-rc.4-63fc956a`（rc.1–rc.4 四个 0.3 构建全部放行），断言总数 90 → 100。
+- `lib/client.js`：`VERSION` 与 package.json 一起升到 2.0.4；宿主闸门注释更新为 rc.4 / build 63fc956a（`HOST_LINE_MAJOR/MINOR` 与 `engines.dsh` 区间不变）。
+- `package.json`：`version` 2.0.3 → 2.0.4；`description` 的兼容声明改为“已验证 0.3.0-rc.4 / build 63fc956a”；`engines.dsh` 保持不变。
+- README / DETAIL / 使用说明 / `docs/CONTRACT-1.0.md` / `scripts/verify-compat.mjs` 同步“已验证到 rc.4”的声明、契约表与画像数量。
+- 新增 `docs/REVIEW-2.0.4.md`（代码质量管理专家审阅报告）。
+
+**回归**：`npm test` 72 套件 / 2,248 通过 / 0 失败 / 6 跳过；契约矩阵 90 → 100 条断言全绿。`node --check` 全部入口文件通过；本机 rc.4 桌面版安装后已实际启动，侧栏控制栏正常挂载（2.0.4 与 2.0.3 的运行时逻辑完全一致，只改 `VERSION` 常量与注释）。
+
+**发版前代码审阅**：见 `docs/REVIEW-2.0.4.md`（代码质量管理专家复核结论与修正项）。
+
+**升级建议**：覆盖安装即可，rc.4 上不需要 `allow-version` 豁免。
 
 ---
 
