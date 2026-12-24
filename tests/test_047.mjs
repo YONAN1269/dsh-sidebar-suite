@@ -71,14 +71,25 @@ const PROFILES = [
   // dsh-client-modules release commit (7196f87 -> 4dc8703). Same client
   // contract, so rc.3 gets its own row instead of riding on "current".
   { name: '0.3.0-rc.3 (0.3.0 rc.3 desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
-  // 2.0.4 — the current desktop build (0.3.0-rc.4, build 63fc956a). Verified
-  // against the installed asar: every src/**, locale and docs file of all 11
-  // host packages is byte-identical to rc.3 and package.json only bumps
-  // versions; the only host delta is the embedded build string / commit
+  // 2.0.4 — the desktop build (0.3.0-rc.4, build 63fc956a). Verified against
+  // the installed asar: every src/**, locale and docs file of all 11 host
+  // packages is byte-identical to rc.3 and package.json only bumps versions;
+  // the only host delta is the embedded build string / commit
   // (4dc8703 -> 63fc956) — the desktop asar sidebar bundle equals the
   // archived rc.3 asar bundle once that string is normalised. Same client
-  // contract, so rc.4 gets its own row instead of riding on "current".
-  { name: '0.3.0-rc.4 (current desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
+  // contract, so rc.4 got its own row instead of riding on "current".
+  { name: '0.3.0-rc.4 (0.3.0 rc.4 desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
+  // 2.0.5 — the current desktop build (0.3.0-rc.5, build 2166715e). Verified
+  // against the installed asar and the archived rc.4 desktop asar: every
+  // src/**, locale and docs file of all 11 host packages is byte-identical to
+  // rc.4 and package.json only updates version/dependency references. The
+  // only bundle deltas are the embedded build string / commit
+  // (63fc956 -> 2166715) in ui-sidebar/lib/client.js and
+  // dsh-client-modules/lib/index.js; the desktop-asar CSS-module prefixes
+  // (wtg9ga / hc2fJa) are unchanged and the normalised bundles are identical.
+  // Same client contract, so rc.5 gets its own row instead of riding on
+  // "current".
+  { name: '0.3.0-rc.5 (current desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
 ]
 
 const STATUS_OK = JSON.stringify({
@@ -233,8 +244,8 @@ function mountProfile(profile) {
 
 async function main() {
   // The matrix itself must stay the single source of truth for the profiles.
-  check('matrix: covers rc.1, rc.2, rc.3, rc.4, rc.5, 0.2.3, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3 and 0.3.0-rc.4',
-    PROFILES.length === 10 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']
+  check('matrix: covers rc.1, rc.2, rc.3, rc.4, rc.5, 0.2.3, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4 and 0.3.0-rc.5',
+    PROFILES.length === 11 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']
       .every((v) => PROFILES.map((p) => p.name).join('|').includes(v)))
 
   const results = []
@@ -311,7 +322,7 @@ async function main() {
 
   // A5 — the runtime host gate. The matrix above stays "unknown" (no boot
   // manifest), so these mounts are the only place a known release is
-  // published. Every shipped 0.3 desktop build (rc.1 / rc.2 / rc.3 / rc.4)
+  // published. Every shipped 0.3 desktop build (rc.1 / rc.2 / rc.3 / rc.4 / rc.5)
   // must pass with its local-build commit suffix; 0.4.0 must mount nothing at
   // all and report itself through the service.
   const GATE_BASE = { grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true }
@@ -325,6 +336,7 @@ async function main() {
     { version: '0.3.0-rc.2-7196f87a', label: '0.3.0-rc.2' },
     { version: '0.3.0-rc.3-4dc8703c', label: '0.3.0-rc.3' },
     { version: '0.3.0-rc.4-63fc956a', label: '0.3.0-rc.4' },
+    { version: '0.3.0-rc.5-2166715e', label: '0.3.0-rc.5' },
   ]
   for (const host of ADMITTED) {
     const current = await gateMount(host.version)
@@ -356,8 +368,9 @@ async function main() {
   // 2.0.2 — the declared floor is the first 0.3 build this plugin was verified
   // on (rc.1), and the ceiling keeps 0.4 out. The old `0.3.0-0` floor also
   // admitted the 0.3.0 alpha line, which was never tested; `rc.1` is the
-  // narrowest honest range that still admits rc.1, rc.2, rc.3, rc.4 and every
-  // 0.3 final (2.0.4 keeps the same range and adds rc.4 to the gate cases).
+  // narrowest honest range that still admits rc.1, rc.2, rc.3, rc.4, rc.5 and
+  // every 0.3 final (2.0.4 / 2.0.5 keep the same range and add rc.4 / rc.5 to
+  // the gate cases).
   check('gate: client host line constants match package engines',
     /HOST_LINE_MAJOR = 0/.test(SRC) && /HOST_LINE_MINOR = 3/.test(SRC)
       && PKG.engines.dsh === '>=0.3.0-rc.1 <0.4.0-0', PKG.engines.dsh)
@@ -373,20 +386,20 @@ async function main() {
   check('matrix: one health badge reader for all profiles',
     (SRC.match(/function readHealth\(/g) || []).length === 1)
 
-  // rc.3+ (through the current 0.3.0-rc.4 desktop build) expose the same
+  // rc.3+ (through the current 0.3.0-rc.5 desktop build) expose the same
   // CLIENT contract — later differences are packaging (app.asar -> resources/
   // app), checked against the smoke tool rather than pretending they change
   // the sidebar.
   const shaped = PROFILES.filter((p) => p.shape)
-  check('matrix: rc.3/rc.4/rc.5/0.2.3/0.3.0-rc.1/0.3.0-rc.2/0.3.0-rc.3/0.3.0-rc.4 share one client contract by design',
-    shaped.length === 8 && new Set(shaped.map((p) => p.shape)).size === 1,
+  check('matrix: rc.3/rc.4/rc.5/0.2.3/0.3.0-rc.1/0.3.0-rc.2/0.3.0-rc.3/0.3.0-rc.4/0.3.0-rc.5 share one client contract by design',
+    shaped.length === 9 && new Set(shaped.map((p) => p.shape)).size === 1,
     shaped.map((p) => p.name + ':' + p.shape).join(' | '))
   const SMOKE_SRC = fs.readFileSync(ROOT + '/scripts/smoke-l5.mjs', 'utf8')
   // Both packaging layouts are live in the field: an install may sit at
   // `resources/app.asar`, or the updater may have unpacked it to
   // `resources/app` — which is what the 0.2.3 nightly does on first launch.
   check('matrix: both packaging layouts are covered by the smoke tool',
-    PROFILES.find((p) => p.name.includes('rc.5')).packaging === 'resources/app'
+    PROFILES.find((p) => p.name.startsWith('rc.5 ')).packaging === 'resources/app'
       && PROFILES.find((p) => p.name.includes('0.2.3')).packaging === 'resources/app.asar'
       && SMOKE_SRC.includes('resources/app.asar') && SMOKE_SRC.includes("'resources/app'"))
 

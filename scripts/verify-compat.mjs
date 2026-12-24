@@ -52,7 +52,7 @@ const checks = []
 console.log('=== DSH 宿主兼容巡检 ===\n')
 
 // 1) 契约矩阵（纯本地，无需宿主）
-process.stdout.write('[1/2] 运行宿主契约矩阵（rc.1–rc.5 / 0.2.3 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4）...\n')
+process.stdout.write('[1/2] 运行宿主契约矩阵（rc.1–rc.5 / 0.2.3 / 0.3.0-rc.1 / 0.3.0-rc.2 / 0.3.0-rc.3 / 0.3.0-rc.4 / 0.3.0-rc.5）...\n')
 const matrix = await runNode('tests/test_047.mjs', [])
 const matrixOk = matrix.code === 0
 checks.push({ name: '宿主契约矩阵', ok: matrixOk, summary: lastLine(matrix.out) })

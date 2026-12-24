@@ -1,6 +1,6 @@
 # 更新日志 / Changelog
 
-> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`、`2.0.3`、`2.0.4`）。
+> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`、`2.0.3`、`2.0.4`、`2.0.5`）。
 > `1.0.0` 是本地稳定版基线，未单独上架 npm；它的契约与兜底改动随本次 `1.1.0` 一起发布。
 > `2.0.0` 是 DSH 0.3 适配的本地基线，未单独上架；它的加载闸门与运行时复核随 `2.0.1` 一起发布。
 > `1.1.1` 因 npm registry 的幽灵 staged 版本槽被占用（`npm stage list` 查不到该 stage，但发布返回 `409 Cannot publish over previously staged version "1.1.1"`）未实际上架；`1.1.2` 是同一批代码的正式发布号。
@@ -8,6 +8,33 @@
 > `0.2.0`、`0.2.1`、`0.2.2`、`0.2.3` 是开发过程中的本地迭代号，**从未单独发布**；它们的功能一次性随 `0.2.4` 上线，所以在下面合并记录。
 >
 > Versions mirror the npm registry. `0.2.0`–`0.2.3` were local iteration numbers that were never published on their own; all of their features shipped together in `0.2.4`.
+
+---
+
+## 2.0.5 — 兼容 DSH 0.3.0-rc.5（2026-12-24）
+
+**目标宿主**：DeepSeek Harness **0.3.0-rc.5**（desktop 渠道，build `2166715e06e8545311716ac63f070f8ee8edcb19`，打包形态 `resources/app.asar`）。
+
+**结论：布局代码零改动。** rc.5 的 11 个宿主相关包除 `package.json`（版本号与依赖版本引用）与 `lib/` 构建产物外与 rc.4 逐字节一致；构建产物只有 2 个文件发生变化，且只差内嵌构建号/commit。
+
+逐项比对（rc.5 安装后的 `resources/app.asar` 对留存的 rc.4 桌面 asar 提取目录；11 个宿主相关包）：
+- 除 `package.json`（版本号与依赖版本引用）与 `lib/` 构建产物外的全部文件（`src/**`、`locale`、README、LICENSE 等）**SHA-256 逐字节相同**。
+- 构建产物只有 2 个文件不同：`ui-sidebar` 的 `lib/client.js`（45,515 B）——仅内嵌构建号 `0.3.0-rc.4-63fc956` → `0.3.0-rc.5-2166715`，CSS-module 哈希前缀 `wtg9ga` / `hc2fJa` 未变；`dsh-client-modules` 的 `lib/index.js`——仅内嵌 commit `63fc956` → `2166715`。把构建号/commit 归一化后与 rc.4 逐字节相同。
+- `ui-workspace` / `ui-session` / `ui-renderer` / `ui-layout` / `ui-slots` / `ui-primitives` / `dsh-plugin-manager` / `dsh-client-shortcuts` / `dsh-app-boot`：除 `package.json`（版本号与依赖版本引用）外零差异。
+- 侧栏源码（`SidebarRoot.tsx` / `SidebarRoot.module.css` / `contract/slots.ts` / `index.ts` 等 25 个非构建文件）与 rc.4 完全一致：同一 `scrollRegion`/`scrollArea` CSS Grid、同一 `sidebar.session.action` 插槽、同一语义类名；`HOST_LINE_MAJOR/MINOR` 保持 `0 / 3`，`engines.dsh` 保持 `>=0.3.0-rc.1 <0.4.0-0`。
+
+**改动**：
+- `tests/test_047.mjs`：契约矩阵新增 `0.3.0-rc.5` 画像（共 11 个），运行时闸门用例追加 `0.3.0-rc.5-2166715e`（rc.1–rc.5 五个 0.3 构建全部放行），断言总数 100 → 110。
+- `lib/client.js`：`VERSION` 与 package.json 一起升到 2.0.5；宿主闸门注释更新为 rc.5 / build 2166715e（`HOST_LINE_MAJOR/MINOR` 与 `engines.dsh` 区间不变）。
+- `package.json`：`version` 2.0.4 → 2.0.5；`description` 的兼容声明改为“已验证 0.3.0-rc.5 / build 2166715e”；`engines.dsh` 保持不变。
+- README / DETAIL / 使用说明 / `docs/CONTRACT-1.0.md` / `scripts/verify-compat.mjs` 同步“已验证到 rc.5”的声明、契约表与画像数量。
+- 新增 `docs/REVIEW-2.0.5.md`（代码质量管理专家审阅报告）。
+
+**回归**：`npm test` 72 套件 / 2,258 通过 / 0 失败 / 6 跳过；契约矩阵 100 → 110 条断言全绿。`node --check` 全部入口文件通过；本机 rc.5 桌面版正在运行，2.0.5 与 2.0.4 的运行时逻辑完全一致，只改 `VERSION` 常量与注释。
+
+**发版前代码审阅**：见 `docs/REVIEW-2.0.5.md`（代码质量管理专家复核结论与修正项）。
+
+**升级建议**：覆盖安装即可，rc.5 上不需要 `allow-version` 豁免。
 
 ---
 
