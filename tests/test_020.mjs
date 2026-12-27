@@ -29,7 +29,8 @@ const seedSession = (id) => {
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, 'session.v4.jsonl.zstd'), 'x')
   fs.mkdirSync(path.join(HOME, 'storages', 'session_projcache', 'sessions'), { recursive: true })
-  fs.writeFileSync(path.join(HOME, 'storages', 'session_projcache', 'sessions', 'session-' + id + '.json'), '{}')
+  const cacheKey = /^session-/.test(id) ? id : 'session-' + id
+  fs.writeFileSync(path.join(HOME, 'storages', 'session_projcache', 'sessions', cacheKey + '.json'), '{}')
   return dir
 }
 
@@ -68,6 +69,8 @@ const call = async (p, init) => {
 
 const ID1 = '11111111-1111-1111-1111-111111111111'
 const dir1 = seedSession(ID1)
+// Older stores wrote bare-UUID caches under both spellings; purge cleans all candidates.
+fs.writeFileSync(path.join(HOME, 'storages', 'session_projcache', 'sessions', ID1 + '.json'), '{}')
 const tracked = await call('/api/dsh-temp-session.track?sessionId=' + ID1, { method: 'POST' })
 check('host: track accepts a session id', tracked.ok === true && tracked.count === 1, tracked)
 const listed = await call('/api/dsh-temp-session.list')
@@ -78,9 +81,28 @@ check('host: bad id rejected', (await call('/api/dsh-temp-session.track?sessionI
 
 const purged = await call('/api/dsh-temp-session.purge', { method: 'POST' })
 check('host: purge deletes the session directory', purged.removed === 1 && !fs.existsSync(dir1), purged)
-check('host: purge clears the projection cache', !fs.existsSync(path.join(HOME, 'storages', 'session_projcache', 'sessions', 'session-' + ID1 + '.json')))
+check('host: purge clears both legacy projection cache spellings',
+  !fs.existsSync(path.join(HOME, 'storages', 'session_projcache', 'sessions', ID1 + '.json')) &&
+  !fs.existsSync(path.join(HOME, 'storages', 'session_projcache', 'sessions', 'session-' + ID1 + '.json')))
 check('host: purge empties the store', JSON.parse(fs.readFileSync(storeFile, 'utf8')).sessions.length === 0)
 check('host: tracked list empty after purge', (await call('/api/dsh-temp-session.list')).count === 0)
+
+// 3.0.0 — modern DSH session ids already start with `session-` (e.g.
+// session-dfb0…). Their projection cache file is named `<id>.json`, never
+// `session-<id>.json`. Purge must remove that exact file and must not invent
+// a double-prefixed path.
+const ID_PREFIXED = 'session-44444444-4444-4444-4444-444444444444'
+const dirPrefixed = seedSession(ID_PREFIXED)
+const cachePrefixed = path.join(HOME, 'storages', 'session_projcache', 'sessions', ID_PREFIXED + '.json')
+check('host: prefixed-id session cache seeded at <id>.json', fs.existsSync(cachePrefixed))
+const trackedPrefixed = await call('/api/dsh-temp-session.track?sessionId=' + ID_PREFIXED, { method: 'POST' })
+check('host: track accepts a modern prefixed session id',
+  trackedPrefixed.ok === true && trackedPrefixed.count === 1, trackedPrefixed)
+const purgedPrefixed = await call('/api/dsh-temp-session.purge', { method: 'POST' })
+check('host: purge deletes a prefixed-id session directory and its cache',
+  purgedPrefixed.removed === 1 && !fs.existsSync(dirPrefixed) && !fs.existsSync(cachePrefixed), purgedPrefixed)
+check('host: purge never looks for a double-prefixed cache file',
+  !fs.existsSync(path.join(HOME, 'storages', 'session_projcache', 'sessions', 'session-' + ID_PREFIXED + '.json')))
 
 const ID2 = '22222222-2222-2222-2222-222222222222'
 seedSession(ID2)

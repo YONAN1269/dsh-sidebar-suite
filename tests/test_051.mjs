@@ -71,7 +71,8 @@ function seed(id, sizeBytes) {
 }
 /** The host's projection cache, the only place a session carries its own label. */
 function seedTitle(id, title) {
-  fs.writeFileSync(path.join(PROJ, 'session-' + id + '.json'), JSON.stringify({
+  const cacheKey = /^session-/.test(id) ? id : 'session-' + id
+  fs.writeFileSync(path.join(PROJ, cacheKey + '.json'), JSON.stringify({
     version: 1,
     record: { rows: { title: { ver: 1, seq: 4, val: title } } },
   }), 'utf8')

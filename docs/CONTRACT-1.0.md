@@ -47,12 +47,12 @@ Removing or renaming any config key in 1.x would be a breaking change and will o
 
 ## 3. `sidebarSuite` 服务 / The service
 
-通过 `ctx.inject(['slots'])` 之后由本插件 `ctx.provide('sidebarSuite', …)` 发布。方法签名与语义在 2.x 内不变：
+通过 `ctx.inject(['slots'])` 之后由本插件 `ctx.provide('sidebarSuite', …)` 发布。方法签名与语义在 2.x / 3.x 内保持不变：
 
 | 成员 | 签名 | 语义 |
 | --- | --- | --- |
 | `version` | `string` | 插件版本号 |
-| `host` | `{ line: '0.3.x', version: string, supported: boolean }` | 2.0.0 起：本构建支持的宿主线、本次实际观察到的宿主版本（可能为空）、运行时闸门是否放行。非 0.3.x 时 `supported:false`，布局路径不运行 |
+| `host` | `{ line: '0.4.x', version: string, supported: boolean }` | 3.0.0 起：本构建支持的宿主线、本次实际观察到的宿主版本（可能为空）、运行时闸门是否放行。非 0.4.x 时 `supported:false`，布局路径不运行（2.0.0～2.0.5 为 `'0.3.x'`） |
 | `registerTab` | `(descriptor) => dispose` | 注册一个页签，返回自己的注销函数（可直接交给 `ctx.effect`） |
 | `unregisterTab` | `(id) => void` | 注销指定页签 |
 | `getTabs` | `() => Tab[]` | 当前已注册页签的快照 |
@@ -143,14 +143,14 @@ State-changing routes are POST-only and always answer `{ ok, … }` / `{ ok: fal
 
 ## 7. 宿主兼容范围 / Host compatibility
 
-`engines.dsh = ">=0.3.0-rc.1 <0.4.0-0"`（2.0.2 起；**只兼容 DSH 0.3 系列，下界为实际验证过的最早 0.3 构建**）。
+`engines.dsh = ">=0.4.0-rc.1 <0.5.0-0"`（3.0.0 起；**只兼容 DSH 0.4 系列，下界为实际验证过的最早 0.4 构建**）。
 
-- 已验证：DSH `0.3.0-rc.5`（desktop，build `2166715e`）宿主产物逐项比对 + 契约矩阵 rc.1 / rc.2 / rc.3 / rc.4 / rc.5 五画像；rc.5 的 11 个宿主包除 `package.json`（版本号与依赖版本引用）与 `lib/` 构建产物外全部文件与 rc.4 逐字节相同，构建产物只有 `ui-sidebar/lib/client.js` 与 `dsh-client-modules/lib/index.js` 的内嵌构建号/commit 不同（桌面 asar 侧栏 CSS-module 前缀未变，归一化后与 rc.4 逐字节相同）。1.x 时代的 `0.2.2-rc.1 → rc.5` 与 `0.2.3-alpha.2` 记录见 CHANGELOG。
-- **明确拒绝 `0.2.x`、`0.3.0 alpha` 与 `0.4.x`**：0.2 的宿主契约本插件仍能跑，但 2.0.0 起不再声明；alpha 从未验证，不声称兼容；0.4 尚未发布/验证，等有画像再放宽。
-- 运行时复核：客户端读 `window.__DSH_BOOT__.release.version`，已知且非 0.3.x 时**完全不碰宿主侧栏**，只保留设置页并记录降级原因。
+- 已验证：DSH `0.4.0-rc.1`（desktop，build `ffc697be`）宿主产物逐项比对 + 契约矩阵新增 0.4.0-rc.1 画像（共十二画像）；23 个宿主相关包与留存的 0.3.0-rc.5 提取目录对比后，侧栏 DOM/插槽契约保持兼容（详见 DETAIL.md「宿主兼容与契约表」与 CHANGELOG 3.0.0）。历史 `0.2.2-rc.1 → 0.3.0-rc.5` 记录见 CHANGELOG。
+- **明确拒绝 `0.2.x`、`0.3.x`、`0.4.0 alpha` 与 `0.5.x`**：旧宿主线（0.2.x / 0.3.x）插件仍可通过旧版本运行，但 3.0.0 起不再声明；alpha 从未验证，不声称兼容；0.5 尚未验证，等有画像再放宽。
+- 运行时复核：客户端读 `window.__DSH_BOOT__.release.version`，已知且非 0.4.x 时**完全不碰宿主侧栏**，只保留设置页并记录降级原因。
 - 遇到未知宿主时，1.0.0 起会**优雅降级**（隐藏自己的控件、保留宿主原样），而不是把侧栏搞崩。
 
-2.0.0 admits only the 0.3 line; the client re-checks the published release at run time and degrades gracefully on anything else.
+3.0.0 admits only the 0.4 line; the client re-checks the published release at run time and degrades gracefully on anything else.
 
 ---
 

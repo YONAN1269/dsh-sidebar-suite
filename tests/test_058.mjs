@@ -230,8 +230,8 @@ async function main() {
   // build this plugin was verified on (0.3.0-rc.1), so rc.1/rc.2 and every 0.3
   // final are admitted while the untested 0.3.0 alphas, 0.2.x and 0.4.x are not.
   const pkg = JSON.parse(fs.readFileSync(ROOT + '/package.json', 'utf8'))
-  check('A1: engines admits the verified 0.3 builds and nothing outside 0.3',
-    /^>=0\.3\.0-rc\.1 <0\.4\.0-0$/.test(pkg.engines.dsh),
+  check('A1: engines admits the verified 0.4 builds and nothing outside 0.4',
+    /^>=0\.4\.0-rc\.1 <0\.5\.0-0$/.test(pkg.engines.dsh),
     String(pkg.engines.dsh))
 
   // ---- C. tooltip counter follows a creation -----------------------------

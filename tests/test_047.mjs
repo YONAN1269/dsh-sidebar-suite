@@ -79,7 +79,7 @@ const PROFILES = [
   // archived rc.3 asar bundle once that string is normalised. Same client
   // contract, so rc.4 got its own row instead of riding on "current".
   { name: '0.3.0-rc.4 (0.3.0 rc.4 desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
-  // 2.0.5 — the current desktop build (0.3.0-rc.5, build 2166715e). Verified
+  // 2.0.5 — the last 0.3 desktop build (0.3.0-rc.5, build 2166715e). Verified
   // against the installed asar and the archived rc.4 desktop asar: every
   // src/**, locale and docs file of all 11 host packages is byte-identical to
   // rc.4 and package.json only updates version/dependency references. The
@@ -87,9 +87,23 @@ const PROFILES = [
   // (63fc956 -> 2166715) in ui-sidebar/lib/client.js and
   // dsh-client-modules/lib/index.js; the desktop-asar CSS-module prefixes
   // (wtg9ga / hc2fJa) are unchanged and the normalised bundles are identical.
-  // Same client contract, so rc.5 gets its own row instead of riding on
+  // Same client contract, so rc.5 keeps its own row instead of riding on
   // "current".
-  { name: '0.3.0-rc.5 (current desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
+  { name: '0.3.0-rc.5 (0.3.0 rc.5 desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar' },
+  // 3.0.0 — the current desktop build (0.4.0-rc.1, build ffc697be). The runtime
+  // moved back inside app.asar. SidebarRoot.tsx only moves pointer tracking to
+  // scroll-handoff (removing .quietBars in favour of the
+  // data-sidebar-scrollbar-quiet attribute), passes a new `collapsed` prop to
+  // sidebar.workspaces, and tweaks the macOS topStrip drag condition; the
+  // scrollRegion/scrollArea tree (same four-row grid), panelList/regionArea,
+  // new-session row, sidebar.session.action, sidebar.panellist.actions and
+  // sidebar.workspaces.session.row.action are all preserved. ui-workspace adds
+  // the workspace header/search UI, EditProjectDialog, SearchResultItem and a
+  // public connectWorkspace; the right sidebar is split into new packages;
+  // plugin-manager and app-boot keep the same engines gate and bundle
+  // manifest. Client-facing selectors and slot contracts are unchanged, so
+  // 0.4.0-rc.1 gets its own row while sharing the same profile shape.
+  { name: '0.4.0-rc.1 (current desktop, app.asar)', grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true, shape: 'grid-slot-native', packaging: 'resources/app.asar', handoff: true },
 ]
 
 const STATUS_OK = JSON.stringify({
@@ -100,7 +114,7 @@ const STATUS_OK = JSON.stringify({
 })
 
 function mountProfile(profile) {
-  const tree = buildSidebar({ gridHost: profile.grid })
+  const tree = buildSidebar({ gridHost: profile.grid, handoff: !!profile.handoff })
   const doc = tree.doc
   const storage = new Map()
 
@@ -244,8 +258,8 @@ function mountProfile(profile) {
 
 async function main() {
   // The matrix itself must stay the single source of truth for the profiles.
-  check('matrix: covers rc.1, rc.2, rc.3, rc.4, rc.5, 0.2.3, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4 and 0.3.0-rc.5',
-    PROFILES.length === 11 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']
+  check('matrix: covers rc.1, rc.2, rc.3, rc.4, rc.5, 0.2.3, 0.3.0-rc.1, 0.3.0-rc.2, 0.3.0-rc.3, 0.3.0-rc.4, 0.3.0-rc.5 and 0.4.0-rc.1',
+    PROFILES.length === 12 && ['rc.1', 'rc.2', 'rc.3', 'rc.4', 'rc.5', '0.2.3', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5', '0.4.0-rc.1']
       .every((v) => PROFILES.map((p) => p.name).join('|').includes(v)))
 
   const results = []
@@ -281,6 +295,18 @@ async function main() {
       check(profile.name + ': control bar is in the flex scrollRegion, not the grid',
         !!scrollRegion && !!bar && bar.parentElement === scrollRegion,
         bar && bar.parentElement && bar.parentElement.className)
+      // 0.4.0-rc.1 adds the scrollFade overlay as a sibling after the scroller
+      // and switches quiet bars to a data attribute on it; the bar must still
+      // land directly before the scroller.
+      if (profile.handoff) {
+        const srChildren = scrollRegion ? scrollRegion.children : []
+        check(profile.name + ': bar stays ahead of scrollArea with scrollFade sibling',
+          !!bar && bar.parentElement === scrollRegion
+            && srChildren.indexOf(bar) >= 0 && srChildren.indexOf(m.tree.scrollArea) > srChildren.indexOf(bar)
+            && !!m.tree.scrollFade && srChildren.includes(m.tree.scrollFade)
+            && m.tree.scrollArea.getAttribute('data-sidebar-scrollbar-quiet') === '',
+          bar && bar.nextSibling && bar.nextSibling.className)
+      }
     }
 
     // Contract 5: "Open session folder" really takes the path this host has.
@@ -322,9 +348,10 @@ async function main() {
 
   // A5 — the runtime host gate. The matrix above stays "unknown" (no boot
   // manifest), so these mounts are the only place a known release is
-  // published. Every shipped 0.3 desktop build (rc.1 / rc.2 / rc.3 / rc.4 / rc.5)
-  // must pass with its local-build commit suffix; 0.4.0 must mount nothing at
-  // all and report itself through the service.
+  // published. The shipped 0.4 desktop build (rc.1, both the plain desktop
+  // version string and the local-build commit suffix form) and later 0.4
+  // finals must pass; 0.3 (the previous host line) and 0.5 must mount nothing
+  // at all and report themselves through the service.
   const GATE_BASE = { grid: true, slot: true, contextMenu: true, nativeGroups: true, remote: true }
   const gateMount = async (version) => {
     const m = mountProfile({ ...GATE_BASE, name: 'gate ' + version, hostVersion: version })
@@ -332,11 +359,9 @@ async function main() {
     return m
   }
   const ADMITTED = [
-    { version: '0.3.0-rc.1-644b8bf', label: '0.3.0-rc.1' },
-    { version: '0.3.0-rc.2-7196f87a', label: '0.3.0-rc.2' },
-    { version: '0.3.0-rc.3-4dc8703c', label: '0.3.0-rc.3' },
-    { version: '0.3.0-rc.4-63fc956a', label: '0.3.0-rc.4' },
-    { version: '0.3.0-rc.5-2166715e', label: '0.3.0-rc.5' },
+    { version: '0.4.0-rc.1', label: '0.4.0-rc.1' },
+    { version: '0.4.0-rc.1-ffc697be', label: '0.4.0-rc.1 build ffc697be' },
+    { version: '0.4.0', label: '0.4.0 final' },
   ]
   for (const host of ADMITTED) {
     const current = await gateMount(host.version)
@@ -344,36 +369,39 @@ async function main() {
       current.doc.querySelectorAll('[data-dsbs-bar]').length > 0
         && current.doc.documentElement.getAttribute('data-dsbs-host') === host.version,
       current.doc.documentElement.getAttribute('data-dsbs-host'))
-    check('gate: ' + host.label + ' reports the 0.3 line',
+    check('gate: ' + host.label + ' reports the 0.4 line',
       current.provided.sidebarSuite
-        && current.provided.sidebarSuite.host.line === '0.3.x'
+        && current.provided.sidebarSuite.host.line === '0.4.x'
         && current.provided.sidebarSuite.host.version === host.version
         && current.provided.sidebarSuite.host.supported === true,
       JSON.stringify(current.provided.sidebarSuite && current.provided.sidebarSuite.host))
   }
 
-  const future = await gateMount('0.4.0')
-  check('gate: a known non-0.3 host mounts no control bar',
+  const previous = await gateMount('0.3.0-rc.5-2166715e')
+  check('gate: a known non-0.4 host (0.3.0-rc.5) mounts no control bar',
+    previous.doc.querySelectorAll('[data-dsbs-bar]').length === 0
+      && previous.doc.querySelectorAll('[data-dsbs-page]').length === 0)
+  check('gate: refused host is still identified for diagnostics',
+    previous.doc.documentElement.getAttribute('data-dsbs-host') === '0.3.0-rc.5-2166715e')
+  check('gate: refused host reports supported:false to consumers',
+    previous.provided.sidebarSuite
+      && previous.provided.sidebarSuite.host.version === '0.3.0-rc.5-2166715e'
+      && previous.provided.sidebarSuite.host.supported === false,
+    JSON.stringify(previous.provided.sidebarSuite && previous.provided.sidebarSuite.host))
+
+  const future = await gateMount('0.5.0')
+  check('gate: a future 0.5 host mounts no control bar',
     future.doc.querySelectorAll('[data-dsbs-bar]').length === 0
       && future.doc.querySelectorAll('[data-dsbs-page]').length === 0)
-  check('gate: refused host is still identified for diagnostics',
-    future.doc.documentElement.getAttribute('data-dsbs-host') === '0.4.0')
-  check('gate: refused host reports supported:false to consumers',
-    future.provided.sidebarSuite
-      && future.provided.sidebarSuite.host.version === '0.4.0'
-      && future.provided.sidebarSuite.host.supported === false,
-    JSON.stringify(future.provided.sidebarSuite && future.provided.sidebarSuite.host))
 
   const PKG = JSON.parse(fs.readFileSync(ROOT + '/package.json', 'utf8'))
-  // 2.0.2 — the declared floor is the first 0.3 build this plugin was verified
-  // on (rc.1), and the ceiling keeps 0.4 out. The old `0.3.0-0` floor also
-  // admitted the 0.3.0 alpha line, which was never tested; `rc.1` is the
-  // narrowest honest range that still admits rc.1, rc.2, rc.3, rc.4, rc.5 and
-  // every 0.3 final (2.0.4 / 2.0.5 keep the same range and add rc.4 / rc.5 to
-  // the gate cases).
+  // 3.0.0 — the declared floor is the first 0.4 build this plugin was verified
+  // on (rc.1), and the ceiling keeps 0.5 out. The old `0.4.0-0` floor would
+  // admit untested 0.4 alpha builds; `rc.1` is the narrowest honest range that
+  // still admits rc.1, later 0.4 prereleases/builds and every 0.4 final.
   check('gate: client host line constants match package engines',
-    /HOST_LINE_MAJOR = 0/.test(SRC) && /HOST_LINE_MINOR = 3/.test(SRC)
-      && PKG.engines.dsh === '>=0.3.0-rc.1 <0.4.0-0', PKG.engines.dsh)
+    /HOST_LINE_MAJOR = 0/.test(SRC) && /HOST_LINE_MINOR = 4/.test(SRC)
+      && PKG.engines.dsh === '>=0.4.0-rc.1 <0.5.0-0', PKG.engines.dsh)
 
   // Cross-profile invariants: the code paths are shared, so a profile-specific
   // regression must never fork into a second implementation.
@@ -386,13 +414,13 @@ async function main() {
   check('matrix: one health badge reader for all profiles',
     (SRC.match(/function readHealth\(/g) || []).length === 1)
 
-  // rc.3+ (through the current 0.3.0-rc.5 desktop build) expose the same
+  // rc.3+ (through the current 0.4.0-rc.1 desktop build) expose the same
   // CLIENT contract — later differences are packaging (app.asar -> resources/
   // app), checked against the smoke tool rather than pretending they change
   // the sidebar.
   const shaped = PROFILES.filter((p) => p.shape)
-  check('matrix: rc.3/rc.4/rc.5/0.2.3/0.3.0-rc.1/0.3.0-rc.2/0.3.0-rc.3/0.3.0-rc.4/0.3.0-rc.5 share one client contract by design',
-    shaped.length === 9 && new Set(shaped.map((p) => p.shape)).size === 1,
+  check('matrix: rc.3/rc.4/rc.5/0.2.3/0.3.0-rc.1/0.3.0-rc.2/0.3.0-rc.3/0.3.0-rc.4/0.3.0-rc.5/0.4.0-rc.1 share one client contract by design',
+    shaped.length === 10 && new Set(shaped.map((p) => p.shape)).size === 1,
     shaped.map((p) => p.name + ':' + p.shape).join(' | '))
   const SMOKE_SRC = fs.readFileSync(ROOT + '/scripts/smoke-l5.mjs', 'utf8')
   // Both packaging layouts are live in the field: an install may sit at

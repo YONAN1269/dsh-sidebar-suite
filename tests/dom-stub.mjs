@@ -366,11 +366,23 @@ export function buildSidebar(options = {}) {
   root.appendChild(nav)
   root.appendChild(region)
 
+  let scrollFade = null
   let scrollRegion = null
   if (options.gridHost === true) {
     scrollRegion = doc.createElement('div')
     scrollRegion.className = 'wtg9ga_scrollRegion'
     scrollRegion.appendChild(root)
+    // 0.4.0-rc.1 scroll-handoff host: the scrollbar-quiet flag moved from a
+    // `.quietBars` class to an attribute on the scroller, and the fade overlay
+    // is a sibling after it. Neither changes the semantic anchors.
+    if (options.handoff === true) {
+      root.setAttribute('data-sidebar-scrollport', '')
+      root.setAttribute('data-sidebar-scrollbar-quiet', '')
+      scrollFade = doc.createElement('span')
+      scrollFade.className = 'wtg9ga_scrollFade'
+      scrollFade.setAttribute('aria-hidden', 'true')
+      scrollRegion.appendChild(scrollFade)
+    }
     doc.body.appendChild(scrollRegion)
   } else {
     doc.body.appendChild(root)
@@ -383,7 +395,7 @@ export function buildSidebar(options = {}) {
   }
   if (options.throwOnQuery === true) armThrowingQuery(doc)
   return {
-    doc, root, nav, region, workspaces, scrollRegion, scrollArea: root,
+    doc, root, nav, region, workspaces, scrollRegion, scrollFade, scrollArea: root,
     missingWorkspaces: options.noSidebar === true || options.missingWorkspaces === true,
     throwOnQuery: options.throwOnQuery === true,
   }

@@ -1,6 +1,6 @@
 # 更新日志 / Changelog
 
-> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`、`2.0.3`、`2.0.4`、`2.0.5`）。
+> 版本号以 npm registry **实际发布记录**为准（当前：`0.0.0-stage`、`0.1.3`、`0.2.4`、`0.2.5`、`0.2.6`、`0.2.7`、`0.2.8`、`0.2.9`、`0.3.0`、`0.4.0`、`0.4.1`、`0.5.0`、`0.5.1`、`0.6.0`、`0.6.1`、`0.7.0`、`0.7.1`、`0.7.2`、`0.7.3`、`0.7.4`、`0.7.5`、`0.8.0`、`0.8.1`、`0.8.2`、`0.8.3`、`0.8.4`、`0.8.5`、`0.8.6`、`0.8.7`、`0.8.8`、`0.8.9`、`0.8.10`、`0.8.11`、`1.1.0`、`1.1.2`、`1.1.3`、`1.1.4`、`1.1.5`、`1.1.6`、`2.0.1`、`2.0.2`、`2.0.3`、`2.0.4`、`2.0.5`、`3.0.0`）。
 > `1.0.0` 是本地稳定版基线，未单独上架 npm；它的契约与兜底改动随本次 `1.1.0` 一起发布。
 > `2.0.0` 是 DSH 0.3 适配的本地基线，未单独上架；它的加载闸门与运行时复核随 `2.0.1` 一起发布。
 > `1.1.1` 因 npm registry 的幽灵 staged 版本槽被占用（`npm stage list` 查不到该 stage，但发布返回 `409 Cannot publish over previously staged version "1.1.1"`）未实际上架；`1.1.2` 是同一批代码的正式发布号。
@@ -8,6 +8,36 @@
 > `0.2.0`、`0.2.1`、`0.2.2`、`0.2.3` 是开发过程中的本地迭代号，**从未单独发布**；它们的功能一次性随 `0.2.4` 上线，所以在下面合并记录。
 >
 > Versions mirror the npm registry. `0.2.0`–`0.2.3` were local iteration numbers that were never published on their own; all of their features shipped together in `0.2.4`.
+
+---
+
+## 3.0.0 — 兼容 DSH 0.4.0-rc.1（2026-12-27）
+
+**目标宿主**：DeepSeek Harness **0.4.0-rc.1**（desktop 渠道，build `ffc697be` / `ffc697bec91f2534da31a64de8202ae0f2deae60`，打包形态 `resources/app.asar`；运行时再次完整打进 asar，不再有 `resources/app/dsh` 目录）。
+
+**结论：布局与插槽代码零改动；单宿主线按先例从 0.3 切到 0.4（主版本 3.0.0），并修复一处真实投影缓存路径缺陷。**
+
+逐项比对（从本机 0.4.0-rc.1 `app.asar` 提取 23 个 `@deepseek-ai/*` 宿主相关包，与留存的 0.3.0-rc.5 提取目录做 SHA-256 对比）：
+- `dsh-client-ui-sidebar`：`SidebarRoot.tsx` 只有三处实际变更 —— 指针跟踪改用 `scroll-handoff`（`setPointerInside`），去掉 `.quietBars` class（滚动元素改用 `data-sidebar-scrollbar-quiet` 属性）；`sidebar.workspaces` owner props 新增 `collapsed: boolean`（`slots.ts` 同步声明）；macOS `topStrip` 的 `data-window-drag` 条件微调。`scrollRegion` / `scrollArea` 仍是四行 CSS Grid（`panelList` row 2、`regionArea` row 4），`data-sidebar-scrollport` 与 `.scrollFade` 保持原样；`logoRow` / `newSessionRow` / `newSessionShortcut` / `newSessionLabelMask` / `newSessionContent` / `[data-sidebar-toggle]` 与 `sidebar.session.action`（hoc、`{ wide }`）全部保留。
+- `dsh-client-ui-workspace`：除 `package.json` 外 19 处改动并新增 `EditProjectDialog.tsx/.module.css`、`rows/SearchResultItem.tsx`；`WorkspaceBrowser` 新增工作区标题栏/搜索与恢复按钮，`navigation.ts` 新增公开的 `connectWorkspace`；`Rows.tsx` 的 `data-row-key`、`role="treeitem"`、标题 `span[class*="title"]` 与 `overflow:` 按钮不变，`sidebar.workspaces.session.row.action`（`{ sessionId, displayTitle }`，宿主 archive/pin order 100/200，插件收藏 seat order 20）不变；`createNamed` / `startSession` / `openSession` / `mainReference` / `archivedSessionIds` / `openWorkspacePath` 仍在。`connectWorkspace` 会复用已有空白会话，为免把普通空白会话误纳入临时清理，插件继续优先用 `createNamed`。
+- 其他包：`ui-session` 差 6、`ui-renderer` 差 4、`ui-layout` 差 12（`AppFrame` / `columns.ts` 无语义变化，主要是新右栏与文档/注释）、`ui-slots` 差 2、`ui-primitives` 差 40 / +7、`dsh-client-modules` 差 13 / +2（新 `boot-graph.ts`、`protocol.ts`，`load({ id, factory })` 契约与 `release = { version: "0.4.0-rc.1", commit: "ffc697b" }` 保持）、`dsh-plugin-manager` 差 16、`dsh-client-shortcuts` 差 2、`dsh-app-boot` 差 8（`plugin-compatibility.ts` 与 `semver.satisfies(..., { includePrerelease: true })` 校验规则不变，`index.ts` 新增 `'credentials'` 服务项等）。新增拆分包：`dsh-client-ui-sidebar-right` / `sidebar-files` / `sidebar-browser` / `sidebar-documentpreview` / `sidebar-terminal` / `session-panel` / `session-status` / `plugin-manager` / `shortcuts` / `dsh-desktop-host` / `experimental-session-titles-bundle` / `experimental-session-search`；插件不依赖这些新包。
+- **投影缓存路径缺陷修复**：实测 0.4（以及现存 0.3 后期）会话目录名与投影缓存文件名都等于完整 Session id（如 `session-dfb0….json`，缓存根 `storages/session_projcache/sessions/`）。旧 `projectionCacheFile()` 无条件拼 `session-${id}.json`，对自带 `session-` 前缀的现代 id 会找不存在的 `session-session-….json`，导致临时会话删除后缓存不清、回收站标题回退为空。现以 `<id>.json` 为首选，对无前缀旧 id 保留 `session-<id>.json` 兼容候选（读取优先取存在的文件，清理两个候选一并删除），兼容现代 id 与历史裸 UUID id；实测 0.4 投影缓存仍为 `version: 7`，`record.rows.title.val` 可正常读取；`test_020` 与 `test_051` 夹具同步并用带前缀 id 覆盖。
+
+**改动**：
+- `package.json` / `lib/client.js`：版本 2.0.5 → **3.0.0**；`engines.dsh` 由 `>=0.3.0-rc.1 <0.4.0-0` 改为 **`>=0.4.0-rc.1 <0.5.0-0`**；运行时闸门 `HOST_LINE_MINOR` 3 → 4；描述、locale 中英文兼容声明更新为 0.4.x / 已验证 0.4.0-rc.1（build `ffc697be`）。
+- `lib/temp-session-host.mjs`：`projectionCacheFile()` 以完整 Session id 为首选路径，并为无前缀旧 id 保留 `session-<id>.json` 兼容候选；删除路径清理全部候选；更新桌面主进程版本注入注释到 0.4.0-rc.1。
+- `tests/test_047.mjs`：契约矩阵新增 `0.4.0-rc.1` 画像（共 12 个），`tests/dom-stub.mjs` 为该画像模拟 `scroll-handoff` 宿主（`data-sidebar-scrollbar-quiet` 属性 + `.scrollFade` 兄弟）并断言控制栏仍在 `scrollArea` 之前、父级仍是 `scrollRegion`；运行时闸门用例改为放行 `0.4.0-rc.1`（纯版本串与本地构建后缀串）及 `0.4.0` 正式版，拒绝 0.3.0-rc.5 与 0.5.0；断言总数 110 → 116。
+- `tests/test_020.mjs` / `tests/test_051.mjs`：新增现代 `session-` 前缀会话 id 的 track / purge / 缓存清理测试，修复标题夹具缓存文件名并覆盖回收站标题提取；旧裸 UUID 会话同时覆盖两种历史缓存拼写的清理。
+- `tests/test_042.mjs`：投影缓存清理的源码契约断言同步到 `projectionCacheFiles()` 多候选清理。
+- `tests/test_025.mjs` / `test_030.mjs` / `test_058.mjs` / `test_061.mjs` / `test_062.mjs`：宿主线断言与文档文案同步到 0.4 / 3.0.0。
+- README / DETAIL / 使用说明 / `docs/CONTRACT-1.0.md` / `scripts/verify-compat.mjs` / `scripts/smoke-l5.mjs`：同步 0.4 兼容声明、宿主改动史、契约表、矩阵画像数（12）与 L5 提示文案（0.3/0.4 桌面壳均不提供 `plugin` 子命令）。
+- 新增 `docs/REVIEW-3.0.0.md`（代码质量管理专家审阅报告）。
+
+**回归**：`npm test` 72 套件 / 2,268 通过 / 0 失败 / 6 跳过；契约矩阵 `test_047` 116 条断言全绿。`node --check` 全部入口文件通过。真机验证见 `docs/REVIEW-3.0.0.md`（DSH 0.4.0-rc.1 加载 3.0.0、控制栏与 0.4 侧栏 DOM 正常）。
+
+**发版前代码审阅**：见 `docs/REVIEW-3.0.0.md`（代码质量管理专家复核结论与修正项）。
+
+**升级建议**：DSH 0.4.x 用户覆盖安装 3.0.0 即可，不需要 `allow-version` 豁免；0.3.x 用户请留在 2.0.5，0.2.x 用户请留在 1.1.9（3.0.0 起 `engines.dsh` 只放行 0.4 线）。
 
 ---
 

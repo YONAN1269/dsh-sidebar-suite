@@ -124,8 +124,10 @@ try {
   check('source: the projection cache only goes after a real delete',
     // 1.1.6: removeSession renamed its counter to `moved` and now answers
     // `{ moved }`; the contract (cache deleted only after a real delete) is
-    // unchanged.
-    /if \(moved > 0\) \{[\s\S]{0,140}?rm\(projectionCacheFile/.test(HOST_SRC))
+    // unchanged. 3.0.0: all candidate cache filenames (modern <id>.json and
+    // legacy session-<id>.json) are cleared together through
+    // projectionCacheFiles().
+    /if \(moved > 0\) \{[\s\S]{0,140}?projectionCacheFiles\(sessionId\)/.test(HOST_SRC))
   check('source: session ids may not contain a colon (NTFS streams)',
     /const SESSION_ID_PATTERN = \/\^\[A-Za-z0-9\._-\]\+\$\//.test(HOST_SRC))
   check('source: a zombie is counted apart from a real delete',

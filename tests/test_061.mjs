@@ -269,8 +269,8 @@ async function main() {
 
   // ---- F. shipped docs describe the shipped contracts ------------------
   const engineLine = (detail.match(/engines\.dsh = "[^"]+"/) || [])[0] || ''
-  check('F1: DETAIL.md shows the single 0.3 engine requirement',
-    engineLine.includes('>=0.3.0-rc.1 <0.4.0-0') && !engineLine.includes('||'),
+  check('F1: DETAIL.md shows the single 0.4 engine requirement',
+    engineLine.includes('>=0.4.0-rc.1 <0.5.0-0') && !engineLine.includes('||'),
     engineLine)
   check('F2: README no longer claims nine config keys',
     !/全部 9 项/.test(readme) && !/全部 9 项/.test(client))
